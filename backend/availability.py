@@ -98,20 +98,29 @@ def get_room_blocking_events(conn, room_id: str, target_date: str) -> List[Dict]
             "seats": 0,
         })
 
-    # 3. Room reservations (seat-based unless is_exclusive=1)
+    # 3. Room reservations (seat-based unless is_exclusive=1, joined with privacy-safe user label)
     for r in conn.execute(
-        """SELECT id, booking_code, reservation_type, start_time, end_time, purpose,
-                  expected_attendees, status, COALESCE(is_exclusive, 0) AS is_exclusive
-           FROM room_reservations
-           WHERE room_id = ? AND reservation_date = ? AND status IN ('confirmed', 'checked_in', 'pending_approval')""",
+        """SELECT rr.id, rr.booking_code, rr.reservation_type, rr.start_time, rr.end_time, rr.purpose,
+                  rr.expected_attendees, rr.status, COALESCE(rr.is_exclusive, 0) AS is_exclusive,
+                  u.username, u.full_name, COALESCE(u.show_name_in_occupancy, 0) AS show_name
+           FROM room_reservations rr
+           JOIN users u ON u.id = rr.user_id
+           WHERE rr.room_id = ? AND rr.reservation_date = ? AND rr.status IN ('confirmed', 'checked_in', 'pending_approval')""",
         (room_id, target_date),
     ).fetchall():
         seats = int(r["expected_attendees"] or 1)
         is_excl = bool(r["is_exclusive"])
+        if bool(r["show_name"]):
+            uname = (r["username"] or "").strip()
+            occupant_label = f"@{uname}" if uname else (r["full_name"] or "AUT Student")
+        else:
+            occupant_label = "AUT Student"
         blocks.append({
             "source": r["reservation_type"],
             "title": r["purpose"] or ("Club Reservation" if r["reservation_type"] == "club_event" else "Study Booking"),
-            "subtitle": f"{r['booking_code']} · {seats} seat{'s' if seats != 1 else ''} ({r['status']})",
+            "subtitle": f"{occupant_label} · {seats} seat{'s' if seats != 1 else ''} ({r['status']})",
+            "occupant_label": occupant_label,
+            "status": r["status"],
             "start": r["start_time"],
             "end": r["end_time"],
             "start_min": to_mins(r["start_time"]),
