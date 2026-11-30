@@ -108,3 +108,7 @@ class AdminRoomCapacityUpdate(BaseModel):
 
 class AdminSettingsUpdate(BaseModel):
     max_group_seats: Optional[int] = Field(default=None, ge=1, le=50)
+
+
+class UserPrivacyUpdate(BaseModel):
+    show_name_in_occupancy: bool
