@@ -1,6 +1,13 @@
-from datetime import date, datetime
+"""
+Authoritative Room Availability & Seat-Capacity Engine (Asia/Tashkent).
+Supports:
+- Exclusive hard blockers (classes, admin exceptions, exclusive full-room bookings)
+- Exact sweep-line seat summation across overlapping student, group, and club bookings
+- Zero double-counting at adjacent boundaries (e.g., 08:00-09:00 and 09:00-10:00)
+"""
+from datetime import date
 from typing import Dict, List, Optional, Tuple
-from .config import APP_TIMEZONE, TIMEZONE_NAME
+from .config import TIMEZONE_NAME
 
 
 def to_mins(hhmm: str) -> int:
@@ -8,22 +15,22 @@ def to_mins(hhmm: str) -> int:
     return int(h) * 60 + int(m)
 
 
-def to_hhmm(mins: int) -> str:
-    h = mins // 60
-    m = mins % 60
+def to_hhmm(minutes: int) -> str:
+    h = minutes // 60
+    m = minutes % 60
     return f"{h:02d}:{m:02d}"
 
 
-def format_duration(mins: int) -> str:
-    if mins <= 0:
+def format_duration(minutes: int) -> str:
+    if minutes <= 0:
         return "0 minutes"
-    h = mins // 60
-    m = mins % 60
+    hrs = minutes // 60
+    mins = minutes % 60
     parts = []
-    if h > 0:
-        parts.append(f"{h} hour" + ("s" if h != 1 else ""))
-    if m > 0:
-        parts.append(f"{m} minute" + ("s" if m != 1 else ""))
+    if hrs > 0:
+        parts.append(f"{hrs} hour" + ("s" if hrs != 1 else ""))
+    if mins > 0:
+        parts.append(f"{mins} minute" + ("s" if mins != 1 else ""))
     return " ".join(parts)
 
 
@@ -48,16 +55,16 @@ def merge_intervals(intervals: List[Tuple[int, int]]) -> List[Tuple[int, int]]:
 
 def get_room_blocking_events(conn, room_id: str, target_date: str) -> List[Dict]:
     """
-    Collects ALL authoritative blocking intervals for a room on target_date:
-    1. Official recurring classroom schedules
-    2. Confirmed & pending_approval room reservations (student_study + club_event)
-    3. Active study sessions (quiet + collaboration + club_event)
-    4. Administrative schedule exceptions / maintenance blocks
+    Collects ALL authoritative schedule & reservation intervals for a room on target_date:
+    1. Official recurring classroom schedules (exclusive=True)
+    2. Administrative schedule exceptions / maintenance blocks (exclusive=True)
+    3. Confirmed, checked-in, or pending_approval room reservations (seat-based unless is_exclusive=1)
+    4. Active standalone study sessions (seat-based; club_event sessions linked to a club reservation are not double-counted)
     """
     dow = weekday_name(target_date)
     blocks: List[Dict] = []
 
-    # 1. Recurring classes
+    # 1. Recurring classes (exclusive)
     for r in conn.execute(
         "SELECT id, start_time, end_time, course_title, instructor FROM classroom_schedules WHERE room_id = ? AND day_of_week = ?",
         (room_id, dow),
@@ -70,9 +77,11 @@ def get_room_blocking_events(conn, room_id: str, target_date: str) -> List[Dict]
             "end": r["end_time"],
             "start_min": to_mins(r["start_time"]),
             "end_min": to_mins(r["end_time"]),
+            "exclusive": True,
+            "seats": 0,
         })
 
-    # 2. Schedule exceptions / admin blocks
+    # 2. Schedule exceptions / admin blocks (exclusive)
     for r in conn.execute(
         "SELECT id, start_time, end_time, reason, exception_type FROM schedule_exceptions WHERE room_id = ? AND exception_date = ?",
         (room_id, target_date),
@@ -85,44 +94,146 @@ def get_room_blocking_events(conn, room_id: str, target_date: str) -> List[Dict]
             "end": r["end_time"],
             "start_min": to_mins(r["start_time"]),
             "end_min": to_mins(r["end_time"]),
+            "exclusive": True,
+            "seats": 0,
         })
 
-    # 3. Room reservations (confirmed or pending_approval block the slot to prevent double booking)
+    # 3. Room reservations (seat-based unless is_exclusive=1)
     for r in conn.execute(
-        """SELECT id, booking_code, reservation_type, start_time, end_time, purpose, status
+        """SELECT id, booking_code, reservation_type, start_time, end_time, purpose,
+                  expected_attendees, status, COALESCE(is_exclusive, 0) AS is_exclusive
            FROM room_reservations
-           WHERE room_id = ? AND reservation_date = ? AND status IN ('confirmed', 'pending_approval')""",
+           WHERE room_id = ? AND reservation_date = ? AND status IN ('confirmed', 'checked_in', 'pending_approval')""",
         (room_id, target_date),
     ).fetchall():
+        seats = int(r["expected_attendees"] or 1)
+        is_excl = bool(r["is_exclusive"])
         blocks.append({
             "source": r["reservation_type"],
-            "title": r["purpose"] or ("Club Reservation" if r["reservation_type"] == "club_event" else "Student Reservation"),
-            "subtitle": f"{r['booking_code']} ({r['status']})",
+            "title": r["purpose"] or ("Club Reservation" if r["reservation_type"] == "club_event" else "Study Booking"),
+            "subtitle": f"{r['booking_code']} · {seats} seat{'s' if seats != 1 else ''} ({r['status']})",
             "start": r["start_time"],
             "end": r["end_time"],
             "start_min": to_mins(r["start_time"]),
             "end_min": to_mins(r["end_time"]),
+            "exclusive": is_excl,
+            "seats": seats,
         })
 
-    # 4. Active study sessions (not linked to an already-counted club reservation, or deduplicated via merge)
+    # 4. Active standalone study sessions (skip club_event sessions already backed by a club_events room_reservation)
     for r in conn.execute(
-        """SELECT id, session_code, session_type, title, start_time, end_time
+        """SELECT id, session_code, session_type, title, start_time, end_time, max_capacity, club_event_id
            FROM study_sessions
            WHERE room_id = ? AND session_date = ? AND status = 'active'""",
         (room_id, target_date),
     ).fetchall():
+        if r["club_event_id"] is not None:
+            continue
+        seats = int(r["max_capacity"] or 1)
         blocks.append({
             "source": f"session_{r['session_type']}",
             "title": r["title"],
-            "subtitle": r["session_code"],
+            "subtitle": f"{r['session_code']} · {seats} seats",
             "start": r["start_time"],
             "end": r["end_time"],
             "start_min": to_mins(r["start_time"]),
             "end_min": to_mins(r["end_time"]),
+            "exclusive": False,
+            "seats": seats,
         })
 
     blocks.sort(key=lambda b: (b["start_min"], b["end_min"]))
     return blocks
+
+
+def compute_peak_occupancy(
+    blocks: List[Dict],
+    capacity: int,
+    start_min: int,
+    end_min: int,
+    buffer_min: int = 0,
+) -> Tuple[int, Optional[str], bool]:
+    """
+    Exact sweep-line calculation over [start_min, end_min).
+    Returns (peak_occupied_seats, exclusive_blocker_title_or_None, has_exclusive_blocker).
+    Adjacent intervals [08:00, 09:00) and [09:00, 10:00) do NOT conflict because end events (-seats)
+    are processed before start events (+seats) at the same timestamp.
+    """
+    events: List[Tuple[int, int]] = []
+    for b in blocks:
+        b_s = b["start_min"] - buffer_min
+        b_e = b["end_min"] + buffer_min
+        if b_s < end_min and b_e > start_min:
+            if b.get("exclusive"):
+                return capacity, b["title"], True
+            ov_s = max(start_min, b_s)
+            ov_e = min(end_min, b_e)
+            if ov_e > ov_s:
+                seats = int(b.get("seats") or 1)
+                events.append((ov_s, seats))
+                events.append((ov_e, -seats))
+
+    if not events:
+        return 0, None, False
+
+    # Sort by time, then negative deltas BEFORE positive deltas at the exact same minute
+    events.sort(key=lambda x: (x[0], x[1]))
+    curr = 0
+    peak = 0
+    for _, delta in events:
+        curr += delta
+        if curr > peak:
+            peak = curr
+    return min(peak, capacity), None, False
+
+
+def _compute_full_intervals(
+    blocks: List[Dict],
+    capacity: int,
+    open_min: int,
+    close_min: int,
+    buffer_min: int = 0,
+) -> List[Tuple[int, int]]:
+    """
+    Returns merged intervals within [open_min, close_min) where the room has 0 available seats
+    (either due to an exclusive blocker or because total booked seats >= capacity).
+    """
+    exclusive_ivs: List[Tuple[int, int]] = []
+    seat_events: List[Tuple[int, int]] = []
+    for b in blocks:
+        b_s = max(open_min, b["start_min"] - buffer_min)
+        b_e = min(close_min, b["end_min"] + buffer_min)
+        if b_e <= b_s:
+            continue
+        if b.get("exclusive"):
+            exclusive_ivs.append((b_s, b_e))
+        else:
+            seats = int(b.get("seats") or 1)
+            seat_events.append((b_s, seats))
+            seat_events.append((b_e, -seats))
+
+    full_ivs = list(exclusive_ivs)
+    if seat_events:
+        seat_events.sort(key=lambda x: (x[0], x[1]))
+        curr = 0
+        full_start = None
+        i = 0
+        n = len(seat_events)
+        while i < n:
+            t = seat_events[i][0]
+            while i < n and seat_events[i][0] == t:
+                curr += seat_events[i][1]
+                i += 1
+            if curr >= capacity and full_start is None:
+                full_start = t
+            elif curr < capacity and full_start is not None:
+                if t > full_start:
+                    full_ivs.append((full_start, t))
+                full_start = None
+        if full_start is not None and close_min > full_start:
+            full_ivs.append((full_start, close_min))
+
+    return merge_intervals(full_ivs)
 
 
 def compute_room_availability(
@@ -133,19 +244,19 @@ def compute_room_availability(
     check_time: str,
 ) -> Dict:
     """
-    Authoritative free-interval calculation in Asia/Tashkent.
-    Returns exact status, free_until, remaining_minutes, next_available_window,
-    and all continuous free windows for the date.
+    Authoritative capacity-aware free-interval calculation in Asia/Tashkent.
+    Returns exact status, occupied_seats, available_seats, free_until,
+    remaining_minutes, next_available_window, and all continuous bookable windows.
     """
     open_min = to_mins(perm_row["open_time"])
     close_min = to_mins(perm_row["close_time"])
     buffer_min = int(perm_row["buffer_minutes"] or 0)
     now_min = to_mins(check_time)
+    capacity = int(room_row["capacity"])
 
     access_mode = perm_row["access_mode"]
     blocks = get_room_blocking_events(conn, room_row["id"], target_date)
 
-    # Check if schedule exists for the campus (surface warning if missing/outdated)
     sched_count = conn.execute("SELECT COUNT(*) AS cnt FROM classroom_schedules").fetchone()["cnt"]
     schedule_warning = None if sched_count > 0 else "University timetable data is missing; availability cannot be confirmed."
 
@@ -156,7 +267,10 @@ def compute_room_availability(
             "building": room_row["building"],
             "floor": room_row["floor"],
             "room_type": room_row["room_type"],
-            "capacity": room_row["capacity"],
+            "capacity": capacity,
+            "occupied_seats": capacity,
+            "available_seats": 0,
+            "is_full": True,
             "amenities": [a.strip() for a in room_row["amenities"].split(",") if a.strip()],
             "access_mode": access_mode,
             "timezone": TIMEZONE_NAME,
@@ -176,18 +290,12 @@ def compute_room_availability(
             "schedule_warning": schedule_warning,
         }
 
-    # Apply buffer around each blocking interval
-    padded = [
-        (max(open_min, b["start_min"] - buffer_min), min(close_min, b["end_min"] + buffer_min))
-        for b in blocks
-        if b["end_min"] > open_min and b["start_min"] < close_min
-    ]
-    merged_busy = merge_intervals(padded)
+    merged_full = _compute_full_intervals(blocks, capacity, open_min, close_min, buffer_min)
 
-    # Build all free windows within [open_min, close_min]
+    # Free (bookable >= 1 seat) windows are the complement of merged_full inside [open_min, close_min)
     free_windows: List[Tuple[int, int]] = []
     cursor = open_min
-    for b_start, b_end in merged_busy:
+    for b_start, b_end in merged_full:
         if b_start > cursor:
             free_windows.append((cursor, b_start))
         cursor = max(cursor, b_end)
@@ -199,7 +307,7 @@ def compute_room_availability(
         for s, e in free_windows
     ]
 
-    # Determine status at check_time
+    # Outside operating hours
     if now_min < open_min or now_min >= close_min:
         next_win = free_windows[0] if (now_min < open_min and free_windows) else None
         return {
@@ -208,14 +316,17 @@ def compute_room_availability(
             "building": room_row["building"],
             "floor": room_row["floor"],
             "room_type": room_row["room_type"],
-            "capacity": room_row["capacity"],
+            "capacity": capacity,
+            "occupied_seats": 0,
+            "available_seats": 0,
+            "is_full": False,
             "amenities": [a.strip() for a in room_row["amenities"].split(",") if a.strip()],
             "access_mode": access_mode,
             "timezone": TIMEZONE_NAME,
             "date": target_date,
             "checked_at": check_time,
             "status": "closed",
-            "status_label": f"CLOSED (Hours {perm_row['open_time']}–{perm_row['close_time']})",
+            "status_label": "CLOSED",
             "free_until": None,
             "remaining_minutes": 0,
             "remaining_text": "0 minutes",
@@ -228,46 +339,53 @@ def compute_room_availability(
             "schedule_warning": schedule_warning,
         }
 
-    # Check if now_min sits inside a free window
+    # Exact seat occupancy at check_time
+    occ_now, _, _ = compute_peak_occupancy(blocks, capacity, now_min, min(close_min, now_min + 1), buffer_min)
+    avail_now = max(0, capacity - occ_now)
+
+    # Check if check_time falls inside a free (at least 1 seat open) window
     active_free = next(((s, e) for s, e in free_windows if s <= now_min < e), None)
-    if active_free:
-        rem = active_free[1] - now_min
-        free_until = to_hhmm(active_free[1])
-        status = "available" if rem >= 60 else "closing_soon"
-        label = f"AVAILABLE NOW · FREE UNTIL {free_until}" if status == "available" else f"FREE SOON ENDING · UNTIL {free_until}"
+    if active_free and avail_now > 0:
+        _, free_end = active_free
+        remaining = free_end - now_min
+        status = "closing_soon" if remaining <= 30 else "available"
+        status_label = f"{avail_now}/{capacity} SEATS FREE" if occ_now > 0 else f"FREE UNTIL {to_hhmm(free_end)}"
         return {
             "room_id": room_row["id"],
             "name": room_row["name"],
             "building": room_row["building"],
             "floor": room_row["floor"],
             "room_type": room_row["room_type"],
-            "capacity": room_row["capacity"],
+            "capacity": capacity,
+            "occupied_seats": occ_now,
+            "available_seats": avail_now,
+            "is_full": False,
             "amenities": [a.strip() for a in room_row["amenities"].split(",") if a.strip()],
             "access_mode": access_mode,
             "timezone": TIMEZONE_NAME,
             "date": target_date,
             "checked_at": check_time,
             "status": status,
-            "status_label": label,
-            "free_until": free_until,
-            "remaining_minutes": rem,
-            "remaining_text": format_duration(rem),
+            "status_label": status_label,
+            "free_until": to_hhmm(free_end),
+            "remaining_minutes": remaining,
+            "remaining_text": format_duration(remaining),
             "next_available_start": check_time,
-            "next_available_end": free_until,
-            "next_available_window": f"{check_time}–{free_until}",
+            "next_available_end": to_hhmm(free_end),
+            "next_available_window": f"{check_time}–{to_hhmm(free_end)}",
             "current_event": None,
             "free_windows": free_window_dicts,
             "events": blocks,
             "schedule_warning": schedule_warning,
         }
 
-    # Currently occupied — find active event and next valid free window after now_min
+    # Currently full or blocked by class/exception
     current_ev = next((b for b in blocks if b["start_min"] <= now_min < b["end_min"]), None)
     next_win = next(((s, e) for s, e in free_windows if s > now_min), None)
     next_start = to_hhmm(next_win[0]) if next_win else None
     next_end = to_hhmm(next_win[1]) if next_win else None
     next_window_str = f"{next_start}–{next_end}" if next_win else None
-    status_label = f"OCCUPIED · NEXT FREE {next_start}" if next_start else "OCCUPIED · NO MORE SLOTS TODAY"
+    status_label = f"OCCUPIED · NEXT FREE {next_start}" if next_start else "FULL · NO MORE SLOTS TODAY"
 
     return {
         "room_id": room_row["id"],
@@ -275,7 +393,10 @@ def compute_room_availability(
         "building": room_row["building"],
         "floor": room_row["floor"],
         "room_type": room_row["room_type"],
-        "capacity": room_row["capacity"],
+        "capacity": capacity,
+        "occupied_seats": capacity,
+        "available_seats": 0,
+        "is_full": True,
         "amenities": [a.strip() for a in room_row["amenities"].split(",") if a.strip()],
         "access_mode": access_mode,
         "timezone": TIMEZONE_NAME,
@@ -296,22 +417,54 @@ def compute_room_availability(
     }
 
 
-def is_interval_free(conn, room_id: str, perm_row, target_date: str, start_time: str, end_time: str) -> Tuple[bool, str]:
-    """Authoritative backend check for whether [start_time, end_time) is completely free."""
+def check_capacity_available(
+    conn,
+    room_row,
+    perm_row,
+    target_date: str,
+    start_time: str,
+    end_time: str,
+    requested_seats: int = 1,
+    is_exclusive: bool = False,
+) -> Tuple[bool, str, int]:
+    """
+    Authoritative seat-capacity check for [start_time, end_time).
+    Returns (ok, reason, remaining_seats_before_this_booking).
+    """
     s_min = to_mins(start_time)
     e_min = to_mins(end_time)
     if e_min <= s_min:
-        return False, "End time must be after start time."
+        return False, "End time must be after start time.", 0
     open_min = to_mins(perm_row["open_time"])
     close_min = to_mins(perm_row["close_time"])
     if s_min < open_min or e_min > close_min:
-        return False, f"Requested time is outside room booking hours ({perm_row['open_time']}–{perm_row['close_time']})."
+        return False, f"Requested time is outside room booking hours ({perm_row['open_time']}–{perm_row['close_time']}).", 0
 
+    capacity = int(room_row["capacity"])
     buffer_min = int(perm_row["buffer_minutes"] or 0)
-    blocks = get_room_blocking_events(conn, room_id, target_date)
-    for b in blocks:
-        b_s = b["start_min"] - buffer_min
-        b_e = b["end_min"] + buffer_min
-        if s_min < b_e and e_min > b_s:
-            return False, f"Time conflict with '{b['title']}' ({b['start']}–{b['end']})."
-    return True, "OK"
+    blocks = get_room_blocking_events(conn, room_row["id"], target_date)
+    peak_occ, blocker_title, has_exclusive = compute_peak_occupancy(blocks, capacity, s_min, e_min, buffer_min)
+
+    if has_exclusive:
+        return False, f"Time conflict with '{blocker_title}' during {start_time}–{end_time}.", 0
+
+    if is_exclusive and peak_occ > 0:
+        return False, f"Exclusive full-room booking unavailable: {peak_occ}/{capacity} seat(s) already reserved.", 0
+
+    remaining = max(0, capacity - peak_occ)
+    if requested_seats > remaining:
+        return (
+            False,
+            f"Not enough seats available for {start_time}–{end_time} ({peak_occ}/{capacity} occupied, {remaining} remaining).",
+            remaining,
+        )
+    return True, "OK", remaining
+
+
+def is_interval_free(conn, room_id: str, perm_row, target_date: str, start_time: str, end_time: str) -> Tuple[bool, str]:
+    """Backwards-compatible helper checking whether at least 1 seat is available in [start_time, end_time)."""
+    room_row = conn.execute("SELECT * FROM rooms WHERE id = ?", (room_id,)).fetchone()
+    if not room_row:
+        return False, "Room not found."
+    ok, reason, _ = check_capacity_available(conn, room_row, perm_row, target_date, start_time, end_time, requested_seats=1)
+    return ok, reason

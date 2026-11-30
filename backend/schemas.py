@@ -27,6 +27,7 @@ class ClubEventCreate(BaseModel):
     room_id: str
     expected_participants: int = Field(ge=2, le=200)
     is_open_to_all: bool = True
+    is_exclusive: bool = False
 
 
 class ClubEventUpdate(BaseModel):
@@ -99,3 +100,11 @@ class AdminSessionCreate(BaseModel):
     max_capacity: int = Field(ge=3, le=100)
     min_group_size: int = Field(default=1, ge=1, le=10)
     max_groups: Optional[int] = None
+
+
+class AdminRoomCapacityUpdate(BaseModel):
+    capacity: int = Field(ge=1, le=500)
+
+
+class AdminSettingsUpdate(BaseModel):
+    max_group_seats: Optional[int] = Field(default=None, ge=1, le=50)

@@ -163,7 +163,7 @@ def get_connection(db_path: str = None):
         dsn = os.getenv("DATABASE_URL", DATABASE_URL).strip()
         return _open_postgres_connection(dsn)
 
-    path = db_path or DB_PATH
+    path = db_path or os.getenv("SPACEHUB_DB_PATH", DB_PATH)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     conn = sqlite3.connect(path, timeout=30.0, isolation_level=None, check_same_thread=False)
     conn.row_factory = sqlite3.Row
@@ -288,6 +288,7 @@ CREATE TABLE IF NOT EXISTS room_reservations (
     end_time TEXT NOT NULL,
     purpose TEXT DEFAULT '',
     expected_attendees INTEGER NOT NULL DEFAULT 1,
+    is_exclusive INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL CHECK (status IN ('pending_approval', 'confirmed', 'rejected', 'cancelled')),
     checked_in_at TEXT,
     created_at TEXT NOT NULL,
@@ -372,9 +373,21 @@ CREATE TABLE IF NOT EXISTS platform_settings (
 """
 
 
-def init_db(db_path: str = None, seed: bool = True) -> sqlite3.Connection:
+def init_db(db_path: str = None, seed: bool = True):
     conn = get_connection(db_path)
     conn.executescript(SCHEMA_SQL)
+    for alter_sql in (
+        "ALTER TABLE room_reservations ADD COLUMN checked_in_at TEXT",
+        "ALTER TABLE room_reservations ADD COLUMN is_exclusive INTEGER NOT NULL DEFAULT 0",
+    ):
+        try:
+            conn.execute(alter_sql)
+        except Exception:
+            pass
+    try:
+        conn.execute("INSERT OR IGNORE INTO platform_settings (key, value) VALUES ('max_group_seats', '6')")
+    except Exception:
+        pass
     if seed:
         seed_campus_data(conn)
     return conn
@@ -402,6 +415,7 @@ def seed_campus_data(conn: sqlite3.Connection):
             ("schedule_last_updated", today.isoformat()),
             ("schedule_term", "AUT Fall 2026 Timetable"),
             ("cancellation_cutoff_minutes", "15"),
+            ("max_group_seats", "6"),
         ]
         conn.executemany("INSERT OR IGNORE INTO platform_settings (key, value) VALUES (?, ?)", settings)
 
