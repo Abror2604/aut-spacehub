@@ -88,9 +88,13 @@
 
     function getTashkentNow() {
       const now = new Date();
-      const fmtDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tashkent', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
-      const fmtTime = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Tashkent', hour: '2-digit', minute: '2-digit', hour12: false }).format(now);
-      return { date: fmtDate, time: fmtTime };
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Asia/Tashkent', year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', hour12: false
+      }).formatToParts(now);
+      const get = (t) => (parts.find(p => p.type === t) || {}).value || '00';
+      const hh = get('hour') === '24' ? '00' : get('hour');
+      return { date: `${get('year')}-${get('month')}-${get('day')}`, time: `${hh}:${get('minute')}` };
     }
 
 
@@ -116,71 +120,13 @@
         my_bookings: 'My Bookings', upcoming: 'Upcoming', past: 'Past', cancelled: 'Cancelled',
         no_bookings: 'No bookings here yet.', cancel: 'Cancel',
         checked_in: '✓ Checked In', checkin_open: '15m Check-In Open', checkin_overdue: '⚠ Check-In Overdue',
-        btn_checkin_now: t('btn_checkin_now'), btn_checkin_late: t('btn_checkin_late'),
-        btn_checkin_soon: t('btn_checkin_soon'),
+        btn_checkin_now: '✓ Check In Now (15-min window)', btn_checkin_late: '⚠ Late Check-In (Keep Slot)',
+        btn_checkin_soon: '✓ Check In (Opens 15m before start)',
         reserve_room: 'Reserve Room', start: 'Start', end: 'End', purpose: 'Purpose',
         confirm_res: 'Confirm Reservation', room_reserved: 'Room Reserved!',
         share_study_group: '📤 Share with Study Group', done: 'Done', close: 'Close',
         days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
         full_days: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
-      },
-      uz: {
-        nav_home: 'Bosh sahifa', nav_rooms: 'Xonalar', nav_sessions: 'Sessiyalar', nav_bookings: 'Bronlarim', nav_club: 'Klub',
-        campus: 'AUT Beshyog‘och Kampusi', hi: 'Salom', hero_sub: 'Bugun qayerda o‘qishni yoki tadbir o‘tkazishni xohlaysiz?',
-        find_room: 'Xona topish', explore_sessions: 'Sessiyalar', avail_now: 'Hozir bo‘sh',
-        free_short: 'bo‘sh', for_2h: '2+ soatga',
-        closed_note: 'Kampus soatlari 08:00–21:00. Ertangi jadvalni ko‘rish uchun Xonalar bo‘limini oching.',
-        free_until: 'Bo‘sh vaqti:', next_booking: 'Keyingi broningiz', view_all: 'Barchasi',
-        club_leader: 'Tasdiqlangan klub yetakchisi', club_portal: 'Klub portali',
-        study_rooms: 'O‘quv xonalari', rooms_word: 'xona', timetable: 'Jadval', cards: 'Kartalar',
-        date: 'Sana', time_tash: 'Vaqt (Toshkent)', search_ph: 'Xona raqami yoki turini qidiring...',
-        flt_avail: 'Hozir bo‘sh', flt_2h: '2+ soat bo‘sh', all_floors: 'Barcha qavatlar', floor: 'Qavat',
-        tap_green: 'Bron qilish uchun yashil katakni bosing', leg_class: 'Dars', leg_quiet: 'Tinch o‘qish',
-        leg_collab: 'Jamoaviy', leg_booked: 'Band', leg_free: 'Bo‘sh',
-        room_col: 'Xona', now_lbl: 'Hozir', free_cell: 'Bo‘sh', reserve: 'Bron qilish',
-        sessions_title: 'O‘quv sessiyalari va klub tadbirlari', all: 'Barchasi', club_events: 'Klublar',
-        no_sessions: 'Bu bo‘limda hozircha sessiyalar yo‘q.', full: 'To‘lgan', seats_left: 'joy qoldi',
-        share_group: '📤 Ulashish', leave_session: 'Chiqish', session_full: 'Joylar to‘lgan',
-        join_session: 'Qo‘shilish', reg_group: 'Guruhni yozish',
-        my_bookings: 'Bronlarim', upcoming: 'Kutilayotgan', past: 'O‘tgan', cancelled: 'Bekor qilingan',
-        no_bookings: 'Hozircha bronlar yo‘q.', cancel: 'Bekor qilish',
-        checked_in: '✓ Keldi', checkin_open: '15 daq. tasdiqlash ochiq', checkin_overdue: '⚠ Tasdiqlash kechikdi',
-        btn_checkin_now: '✓ Hozir tasdiqlash (15 daq.)', btn_checkin_late: '⚠ Kechikib tasdiqlash',
-        btn_checkin_soon: '✓ Tasdiqlash (15 daq. oldin ochiladi)',
-        reserve_room: 'Xonani bron qilish', start: 'Boshlanish', end: 'Tugash', purpose: 'Maqsad',
-        confirm_res: 'Bronni tasdiqlash', room_reserved: 'Xona bron qilindi!',
-        share_study_group: '📤 O‘quv guruhiga ulashish', done: 'Tayyor', close: 'Yopish',
-        days: ['Du', 'Se', 'Ch', 'Pa', 'Ju'],
-        full_days: ['Yakshanba', 'Dushanba', 'Seshanba', 'Chorshanba', 'Payshanba', 'Juma', 'Shanba']
-      },
-      ru: {
-        nav_home: 'Главная', nav_rooms: 'Аудитории', nav_sessions: 'Сессии', nav_bookings: 'Брони', nav_club: 'Клуб',
-        campus: 'Кампус AUT Бешёгоч', hi: 'Привет', hero_sub: 'Где вы хотите позаниматься или провести встречу сегодня?',
-        find_room: 'Найти аудиторию', explore_sessions: 'Сессии', avail_now: 'Свободно сейчас',
-        free_short: 'своб.', for_2h: 'на 2+ ч',
-        closed_note: 'Часы работы кампуса 08:00–21:00. Откройте Аудитории, чтобы посмотреть расписание на завтра.',
-        free_until: 'Свободно до', next_booking: 'Ближайшая бронь', view_all: 'Все',
-        club_leader: 'Лидер клуба', club_portal: 'Клубный портал',
-        study_rooms: 'Учебные аудитории', rooms_word: 'аудиторий', timetable: 'Расписание', cards: 'Карточки',
-        date: 'Дата', time_tash: 'Время (Ташкент)', search_ph: 'Поиск номера или типа аудитории...',
-        flt_avail: 'Свободно сейчас', flt_2h: '2+ часа свободно', all_floors: 'Все этажи', floor: 'Этаж',
-        tap_green: 'Нажмите на зелёный слот для брони', leg_class: 'Пара', leg_quiet: 'Тихая зона',
-        leg_collab: 'Коллаборация', leg_booked: 'Занято', leg_free: 'Своб.',
-        room_col: 'Ауд.', now_lbl: 'Сейчас', free_cell: 'Своб.', reserve: 'Бронь',
-        sessions_title: 'Учебные сессии и клубы', all: 'Все', club_events: 'Клубы',
-        no_sessions: 'В этой категории пока нет сессий.', full: 'Нет мест', seats_left: 'мест ост.',
-        share_group: '📤 Поделиться', leave_session: 'Выйти', session_full: 'Мест нет',
-        join_session: 'Записаться', reg_group: 'Записать группу',
-        my_bookings: 'Мои брони', upcoming: 'Предстоящие', past: 'Прошедшие', cancelled: 'Отменённые',
-        no_bookings: 'Бронирований пока нет.', cancel: 'Отменить',
-        checked_in: '✓ Подтверждено', checkin_open: 'Чек-ин открыт (15м)', checkin_overdue: '⚠ Чек-ин просрочен',
-        btn_checkin_now: '✓ Отметиться сейчас (15 мин)', btn_checkin_late: '⚠ Поздний чек-ин',
-        btn_checkin_soon: '✓ Чек-ин (откроется за 15 мин)',
-        reserve_room: 'Бронирование аудитории', start: 'Начало', end: 'Конец', purpose: 'Цель',
-        confirm_res: 'Подтвердить бронь', room_reserved: 'Аудитория забронирована!',
-        share_study_group: '📤 Отправить в учебный чат', done: 'Готово', close: 'Закрыть',
-        days: ['Пн', 'Вт', 'Ср', 'Чт', 'Пт'],
-        full_days: ['Воскресенье', 'Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота']
       }
     };
 
