@@ -10,6 +10,7 @@ DEFAULT_BOOKING_BUFFER_MINUTES = int(os.getenv("BOOKING_BUFFER_MINUTES", "0"))
 
 BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 MINI_APP_URL = os.getenv("MINI_APP_URL", "https://spacehub.aut-edu.uz")
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 DB_PATH = os.getenv("SPACEHUB_DB_PATH", os.path.join(os.path.dirname(__file__), "..", "spacehub.db"))
 DEMO_MODE = os.getenv("DEMO_MODE", "true").lower() == "true"
 
