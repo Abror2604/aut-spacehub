@@ -108,6 +108,7 @@ class AdminRoomCapacityUpdate(BaseModel):
 
 class AdminSettingsUpdate(BaseModel):
     max_group_seats: Optional[int] = Field(default=None, ge=1, le=50)
+    check_in_grace_minutes: Optional[int] = Field(default=None, ge=5, le=60)
 
 
 class UserPrivacyUpdate(BaseModel):

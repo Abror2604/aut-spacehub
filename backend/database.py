@@ -242,7 +242,8 @@ CREATE TABLE IF NOT EXISTS rooms (
     room_type TEXT NOT NULL,
     capacity INTEGER NOT NULL,
     amenities TEXT NOT NULL DEFAULT '',
-    is_active INTEGER NOT NULL DEFAULT 1
+    is_active INTEGER NOT NULL DEFAULT 1,
+    qr_token TEXT UNIQUE
 );
 
 CREATE TABLE IF NOT EXISTS room_permissions (
@@ -289,8 +290,11 @@ CREATE TABLE IF NOT EXISTS room_reservations (
     purpose TEXT DEFAULT '',
     expected_attendees INTEGER NOT NULL DEFAULT 1,
     is_exclusive INTEGER NOT NULL DEFAULT 0,
-    status TEXT NOT NULL CHECK (status IN ('pending_approval', 'confirmed', 'rejected', 'cancelled')),
+    status TEXT NOT NULL CHECK (status IN ('pending_approval', 'confirmed', 'checked_in', 'completed', 'rejected', 'cancelled', 'no_show')),
+    check_in_deadline TEXT,
     checked_in_at TEXT,
+    cancelled_at TEXT,
+    cancellation_reason TEXT DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -379,18 +383,39 @@ def init_db(db_path: str = None, seed: bool = True):
     for alter_sql in (
         "ALTER TABLE room_reservations ADD COLUMN checked_in_at TEXT",
         "ALTER TABLE room_reservations ADD COLUMN is_exclusive INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE room_reservations ADD COLUMN check_in_deadline TEXT",
+        "ALTER TABLE room_reservations ADD COLUMN cancelled_at TEXT",
+        "ALTER TABLE room_reservations ADD COLUMN cancellation_reason TEXT DEFAULT ''",
         "ALTER TABLE users ADD COLUMN show_name_in_occupancy INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE rooms ADD COLUMN qr_token TEXT",
     ):
         try:
             conn.execute(alter_sql)
         except Exception:
             pass
-    try:
-        conn.execute("INSERT OR IGNORE INTO platform_settings (key, value) VALUES ('max_group_seats', '6')")
-    except Exception:
-        pass
+    # On PostgreSQL, expand status CHECK constraint safely so existing Neon DBs accept checked_in/completed/no_show
+    if getattr(conn, "backend", "sqlite") == "postgresql":
+        for pg_sql in (
+            "ALTER TABLE room_reservations DROP CONSTRAINT IF EXISTS room_reservations_status_check",
+            "ALTER TABLE room_reservations ADD CONSTRAINT room_reservations_status_check CHECK (status IN ('pending_approval', 'confirmed', 'checked_in', 'completed', 'rejected', 'cancelled', 'no_show'))",
+        ):
+            try:
+                conn.execute(pg_sql)
+            except Exception:
+                pass
+    for k, v in (("max_group_seats", "6"), ("check_in_grace_minutes", "15")):
+        try:
+            conn.execute("INSERT OR IGNORE INTO platform_settings (key, value) VALUES (?, ?)", (k, v))
+        except Exception:
+            pass
     if seed:
         seed_campus_data(conn)
+    # Ensure every room has a unique QR check-in token
+    import secrets
+    missing_qr = conn.execute("SELECT id FROM rooms WHERE qr_token IS NULL OR qr_token = ''").fetchall()
+    for r in missing_qr:
+        tok = f"rm{r['id']}_{secrets.token_urlsafe(8).replace('-', '').replace('_', '')[:10]}"
+        conn.execute("UPDATE rooms SET qr_token = ? WHERE id = ?", (tok, r["id"]))
     return conn
 
 
@@ -417,6 +442,7 @@ def seed_campus_data(conn: sqlite3.Connection):
             ("schedule_term", "AUT Fall 2026 Timetable"),
             ("cancellation_cutoff_minutes", "15"),
             ("max_group_seats", "6"),
+            ("check_in_grace_minutes", "15"),
         ]
         conn.executemany("INSERT OR IGNORE INTO platform_settings (key, value) VALUES (?, ?)", settings)
 
