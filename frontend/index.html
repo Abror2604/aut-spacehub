@@ -446,12 +446,26 @@
       return names[new Date(Date.UTC(y, m - 1, d)).getUTCDay()] || '';
     }
 
+    function nextDateIso(dateStr) {
+      const [y, m, d] = dateStr.split('-').map(Number);
+      const dt = new Date(Date.UTC(y, m - 1, d) + 86400000);
+      return dt.toISOString().slice(0, 10);
+    }
+
     function renderTimetableGrid(shown) {
       const hours = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
       const weekDays = getWeekDaysFor(appState.selectedDate);
       const dayName = getWeekdayLabel(appState.selectedDate);
       const nowClock = getTashkentNow();
-      const nowHour = nowClock.date === appState.selectedDate ? Number.parseInt(nowClock.time.slice(0, 2), 10) : -1;
+      const nowH = Number.parseInt(nowClock.time.slice(0, 2), 10);
+      const nowM = Number.parseInt(nowClock.time.slice(3, 5), 10);
+      const nowTotalMins = nowH * 60 + nowM;
+      const isToday = nowClock.date === appState.selectedDate;
+      const isPastDay = appState.selectedDate < nowClock.date;
+      const isClosedAfter9 = isToday && nowTotalMins >= 21 * 60;
+      const isDayClosed = isPastDay || isClosedAfter9;
+      const tomorrowIso = nextDateIso(nowClock.date);
+      const nowHour = isToday ? nowH : -1;
 
       const pillStyle = (ev) => {
         const s = ev.source || '';
@@ -494,7 +508,13 @@
             <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-emerald-100 border border-emerald-400 inline-block"></span>${esc(t('leg_free'))}</span>
           </div>
 
-          ${shown.length === 0 ? `<div class="p-6 text-center text-xs text-neutral-500">No rooms match your filter.</div>` : `
+          ${isDayClosed ? `
+            <div class="p-6 text-center space-y-2.5 bg-neutral-50 rounded-xl border border-neutral-200">
+              <div class="text-sm font-extrabold text-aut-ink">${isPastDay ? `${esc(dayName)} (${esc(appState.selectedDate)}) has passed` : `Campus Closed for Today (${esc(nowClock.time)} Tashkent)`}</div>
+              <p class="text-xs text-neutral-600">AUT Beshyogoch study rooms operate <strong>08:00–21:00</strong>. Bookings for ${esc(dayName)} are now closed.</p>
+              <button type="button" data-tt-day="${tomorrowIso}" class="px-4 py-2 rounded-xl bg-aut-maroon text-white text-xs font-bold">View Tomorrow (${esc(getWeekdayLabel(tomorrowIso))}) &rarr;</button>
+            </div>
+          ` : shown.length === 0 ? `<div class="p-6 text-center text-xs text-neutral-500">No rooms match your filter.</div>` : `
             <div class="overflow-x-auto -mx-3 px-3 pb-1">
               <table class="w-full border-collapse text-left" style="min-width: 980px;">
                 <thead>
@@ -558,6 +578,9 @@
                                 </button>
                               </td>
                             `;
+                          }
+                          if (isToday && slotE <= nowTotalMins) {
+                            return `<td class="p-1 border-r border-neutral-100 align-middle bg-neutral-50 text-center text-[9px] font-semibold text-neutral-400">Closed</td>`;
                           }
                           return `
                             <td class="p-1 border-r border-neutral-100 align-middle ${h === nowHour ? 'bg-aut-maroonLight/20' : 'bg-emerald-50/40'}">
