@@ -8,7 +8,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from .auth import get_current_user, require_admin, require_club_leader
-from .availability import compute_room_availability, is_interval_free, to_mins
+from .availability import check_capacity_available, compute_peak_occupancy, compute_room_availability, get_room_blocking_events, is_interval_free, to_mins
 from .config import (
     APP_TIMEZONE,
     MAX_CLUB_RESERVATION_MINUTES,
@@ -21,7 +21,9 @@ from .schemas import (
     AdminClubLeaderApprove,
     AdminEventReview,
     AdminRoomBlockCreate,
+    AdminRoomCapacityUpdate,
     AdminRoomCreate,
+    AdminSettingsUpdate,
     AdminRoomPermissionUpdate,
     AdminScheduleCreate,
     AdminSessionCreate,
@@ -110,9 +112,16 @@ def _register_telegram_webhook():
 @app.on_event("startup")
 def on_startup():
     conn = init_db(seed=True)
+    for alter_sql in (
+        "ALTER TABLE room_reservations ADD COLUMN checked_in_at TEXT",
+        "ALTER TABLE room_reservations ADD COLUMN is_exclusive INTEGER NOT NULL DEFAULT 0",
+    ):
+        try:
+            conn.execute(alter_sql)
+        except Exception:
+            pass
     try:
-        conn.execute("ALTER TABLE room_reservations ADD COLUMN checked_in_at TEXT")
-        conn.commit()
+        conn.execute("INSERT OR IGNORE INTO platform_settings (key, value) VALUES ('max_group_seats', '6')")
     except Exception:
         pass
     conn.close()
@@ -203,6 +212,7 @@ def get_me(user: Dict = Depends(get_current_user)):
             "schedule_term": schedule_term,
             "timezone": TIMEZONE_NAME,
             "notifications": notifs,
+            "max_group_seats": int(_get_setting(conn, "max_group_seats", "6")),
         }
     finally:
         conn.close()
@@ -324,10 +334,39 @@ def create_student_reservation(payload: StudentReservationCreate, user: Dict = D
                     status_code=403,
                     detail=f"Room {r['name']} is designated as '{r['access_mode']}' and cannot be reserved for ordinary student study.",
                 )
+            max_group = int(_get_setting(conn, "max_group_seats", "6"))
+            if payload.expected_attendees > max_group:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Group bookings are limited to {max_group} seats per reservation (configurable by Admin).",
+                )
             if payload.expected_attendees > r["capacity"]:
-                raise HTTPException(status_code=400, detail=f"Attendees exceed room capacity ({r['capacity']}).")
+                raise HTTPException(status_code=400, detail=f"Requested seats exceed room capacity ({r['capacity']}).")
 
-            ok, reason = is_interval_free(conn, r["id"], r, payload.reservation_date, payload.start_time, payload.end_time)
+            req_s = to_mins(payload.start_time)
+            req_e = to_mins(payload.end_time)
+            own_active = conn.execute(
+                """SELECT room_id, start_time, end_time FROM room_reservations
+                   WHERE user_id = ? AND reservation_date = ? AND status IN ('confirmed', 'checked_in', 'pending_approval')""",
+                (user["id"], payload.reservation_date),
+            ).fetchall()
+            for o in own_active:
+                if to_mins(o["start_time"]) < req_e and to_mins(o["end_time"]) > req_s:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"You already have an overlapping reservation in Room {o['room_id']} ({o['start_time']}–{o['end_time']}).",
+                    )
+
+            ok, reason, remaining_before = check_capacity_available(
+                conn,
+                r,
+                r,
+                payload.reservation_date,
+                payload.start_time,
+                payload.end_time,
+                requested_seats=payload.expected_attendees,
+                is_exclusive=False,
+            )
             if not ok:
                 raise HTTPException(status_code=409, detail=reason)
 
@@ -336,8 +375,8 @@ def create_student_reservation(payload: StudentReservationCreate, user: Dict = D
             cur = conn.execute(
                 """INSERT INTO room_reservations
                    (booking_code, room_id, user_id, reservation_type, reservation_date, start_time, end_time,
-                    purpose, expected_attendees, status, created_at, updated_at)
-                   VALUES (?, ?, ?, 'student_study', ?, ?, ?, ?, ?, 'confirmed', ?, ?)""",
+                    purpose, expected_attendees, is_exclusive, status, created_at, updated_at)
+                   VALUES (?, ?, ?, 'student_study', ?, ?, ?, ?, ?, 0, 'confirmed', ?, ?)""",
                 (
                     code,
                     r["id"],
@@ -352,13 +391,14 @@ def create_student_reservation(payload: StudentReservationCreate, user: Dict = D
                 ),
             )
             res_id = cur.lastrowid
+            seats_txt = f"{payload.expected_attendees} seat{'s' if payload.expected_attendees != 1 else ''}"
             _queue_notification(
                 conn,
                 user["id"],
                 f"res_confirm_{res_id}",
                 "booking_confirmed",
                 "Room Reservation Confirmed",
-                f"{r['name']} booked on {payload.reservation_date} ({payload.start_time}–{payload.end_time}). Code: {code}",
+                f"{r['name']} ({seats_txt}) booked on {payload.reservation_date} ({payload.start_time}–{payload.end_time}). Code: {code}",
             )
             return {
                 "id": res_id,
@@ -368,6 +408,9 @@ def create_student_reservation(payload: StudentReservationCreate, user: Dict = D
                 "reservation_date": payload.reservation_date,
                 "start_time": payload.start_time,
                 "end_time": payload.end_time,
+                "seats_reserved": payload.expected_attendees,
+                "room_capacity": int(r["capacity"]),
+                "seats_remaining": max(0, remaining_before - payload.expected_attendees),
                 "status": "confirmed",
             }
     finally:
@@ -763,7 +806,7 @@ def search_club_rooms(
                 continue
             if floor is not None and r["floor"] != floor:
                 continue
-            ok, _ = is_interval_free(conn, r["id"], r, event_date, start_time, end_time)
+            ok, _, _ = check_capacity_available(conn, r, r, event_date, start_time, end_time, requested_seats=expected_participants)
             if ok:
                 eligible.append({
                     "room_id": r["id"],
@@ -817,7 +860,16 @@ def create_club_event(payload: ClubEventCreate, user: Dict = Depends(get_current
             if payload.expected_participants > r["capacity"]:
                 raise HTTPException(status_code=400, detail=f"Expected participants exceed room capacity ({r['capacity']}).")
 
-            ok, reason = is_interval_free(conn, r["id"], r, payload.event_date, payload.start_time, payload.end_time)
+            ok, reason, _ = check_capacity_available(
+                conn,
+                r,
+                r,
+                payload.event_date,
+                payload.start_time,
+                payload.end_time,
+                requested_seats=payload.expected_participants,
+                is_exclusive=bool(payload.is_exclusive),
+            )
             if not ok:
                 raise HTTPException(status_code=409, detail=reason)
 
@@ -829,8 +881,8 @@ def create_club_event(payload: ClubEventCreate, user: Dict = Depends(get_current
             cur_res = conn.execute(
                 """INSERT INTO room_reservations
                    (booking_code, room_id, user_id, reservation_type, reservation_date, start_time, end_time,
-                    purpose, expected_attendees, status, created_at, updated_at)
-                   VALUES (?, ?, ?, 'club_event', ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    purpose, expected_attendees, is_exclusive, status, created_at, updated_at)
+                   VALUES (?, ?, ?, 'club_event', ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     code,
                     r["id"],
@@ -840,6 +892,7 @@ def create_club_event(payload: ClubEventCreate, user: Dict = Depends(get_current
                     payload.end_time,
                     payload.title,
                     payload.expected_participants,
+                    1 if payload.is_exclusive else 0,
                     status,
                     ts,
                     ts,
@@ -1012,6 +1065,7 @@ def admin_overview(user: Dict = Depends(get_current_user)):
             "reservations": reservations,
             "audit_log": audit,
             "club_auto_approve": _get_setting(conn, "club_auto_approve", "false") == "true",
+            "max_group_seats": int(_get_setting(conn, "max_group_seats", "6")),
         }
     finally:
         conn.close()
@@ -1033,6 +1087,65 @@ def admin_add_room(payload: AdminRoomCreate, user: Dict = Depends(get_current_us
             )
             _log_admin(conn, user["id"], "add_room", "room", payload.id, f"access_mode={payload.access_mode}")
             return {"room_id": payload.id, "status": "created"}
+    finally:
+        conn.close()
+
+
+
+
+@app.patch("/api/admin/rooms/{room_id}/capacity")
+def admin_update_room_capacity(room_id: str, payload: AdminRoomCapacityUpdate, user: Dict = Depends(get_current_user)):
+    require_admin(user)
+    conn = get_connection()
+    try:
+        with transaction(conn):
+            r = conn.execute("SELECT * FROM rooms WHERE id = ?", (room_id,)).fetchone()
+            if not r:
+                raise HTTPException(status_code=404, detail="Room not found.")
+            old_cap = int(r["capacity"])
+            new_cap = int(payload.capacity)
+            today_str, _ = _default_tashkent_date_time()
+
+            if new_cap < old_cap:
+                dates_rows = conn.execute(
+                    """SELECT DISTINCT reservation_date AS d FROM room_reservations
+                       WHERE room_id = ? AND reservation_date >= ? AND status IN ('confirmed', 'checked_in', 'pending_approval')
+                       UNION
+                       SELECT DISTINCT session_date AS d FROM study_sessions
+                       WHERE room_id = ? AND session_date >= ? AND status = 'active'""",
+                    (room_id, today_str, room_id, today_str),
+                ).fetchall()
+                for dr in dates_rows:
+                    d = dr["d"]
+                    blocks = [b for b in get_room_blocking_events(conn, room_id, d) if not b.get("exclusive")]
+                    if blocks:
+                        peak, _, _ = compute_peak_occupancy(blocks, old_cap, 0, 24 * 60, 0)
+                        if peak > new_cap:
+                            raise HTTPException(
+                                status_code=409,
+                                detail=f"Cannot reduce {r['name']} capacity to {new_cap}: {peak} committed seat(s) are already booked on {d}. Resolve or cancel conflicting reservations first.",
+                            )
+
+            conn.execute("UPDATE rooms SET capacity = ? WHERE id = ?", (new_cap, room_id))
+            _log_admin(conn, user["id"], "update_room_capacity", "room", room_id, f"{old_cap} -> {new_cap}")
+            return {"room_id": room_id, "old_capacity": old_cap, "capacity": new_cap}
+    finally:
+        conn.close()
+
+
+@app.patch("/api/admin/settings")
+def admin_update_settings(payload: AdminSettingsUpdate, user: Dict = Depends(get_current_user)):
+    require_admin(user)
+    conn = get_connection()
+    try:
+        with transaction(conn):
+            updated = {}
+            if payload.max_group_seats is not None:
+                conn.execute("INSERT OR IGNORE INTO platform_settings (key, value) VALUES ('max_group_seats', ?)", (str(payload.max_group_seats),))
+                conn.execute("UPDATE platform_settings SET value = ? WHERE key = 'max_group_seats'", (str(payload.max_group_seats),))
+                _log_admin(conn, user["id"], "update_setting", "platform_settings", "max_group_seats", str(payload.max_group_seats))
+                updated["max_group_seats"] = payload.max_group_seats
+            return {"updated": updated}
     finally:
         conn.close()
 
