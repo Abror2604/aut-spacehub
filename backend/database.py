@@ -1,15 +1,168 @@
 import os
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta
-from .config import DB_PATH, APP_TIMEZONE
+from .config import DB_PATH, DATABASE_URL, APP_TIMEZONE
+
+SERIAL_ID_TABLES = {
+    "users",
+    "clubs",
+    "club_leaders",
+    "classroom_schedules",
+    "schedule_exceptions",
+    "room_reservations",
+    "study_sessions",
+    "club_events",
+    "session_registrations",
+    "notifications",
+    "admin_actions",
+}
+
+ADVISORY_WRITE_LOCK_KEY = 800031
 
 
 def now_tashkent_iso() -> str:
     return datetime.now(APP_TIMEZONE).isoformat(timespec="seconds")
 
 
-def get_connection(db_path: str = None) -> sqlite3.Connection:
+def is_postgres_url(url: str = None) -> bool:
+    u = (url if url is not None else os.getenv("DATABASE_URL", DATABASE_URL)).strip().lower()
+    return u.startswith("postgresql://") or u.startswith("postgres://")
+
+
+def _replace_qmark_placeholders(sql: str) -> str:
+    """Translate SQLite '?' parameter placeholders to PostgreSQL '%s' outside string literals."""
+    out = []
+    in_single = False
+    i = 0
+    n = len(sql)
+    while i < n:
+        ch = sql[i]
+        if ch == "'":
+            if in_single and i + 1 < n and sql[i + 1] == "'":
+                out.append("''")
+                i += 2
+                continue
+            in_single = not in_single
+            out.append(ch)
+        elif ch == "?" and not in_single:
+            out.append("%s")
+        elif ch == "%" and not in_single:
+            out.append("%%")
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def translate_sql_for_postgres(sql: str) -> str:
+    """Translate SQLite-flavored SQL/DDL used by SpaceHub into standard PostgreSQL."""
+    s = sql.strip()
+    s = re.sub(r"\bINTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b", "SERIAL PRIMARY KEY", s, flags=re.IGNORECASE)
+    if re.match(r"^INSERT\s+OR\s+IGNORE\s+INTO\b", s, flags=re.IGNORECASE):
+        s = re.sub(r"^INSERT\s+OR\s+IGNORE\s+INTO\b", "INSERT INTO", s, count=1, flags=re.IGNORECASE)
+        if "ON CONFLICT" not in s.upper():
+            s = s.rstrip(";") + " ON CONFLICT DO NOTHING"
+    s = _replace_qmark_placeholders(s)
+    return s
+
+
+def _insert_table_name(sql: str):
+    m = re.match(r"^INSERT\s+(?:OR\s+IGNORE\s+)?INTO\s+([a-zA-Z_][a-zA-Z0-9_]*)", sql.strip(), flags=re.IGNORECASE)
+    return m.group(1).lower() if m else None
+
+
+class PostgresCursorWrapper:
+    """Thin cursor wrapper presenting SQLite-compatible lastrowid / rowcount / fetch methods."""
+
+    def __init__(self, raw_cursor, lastrowid=None):
+        self._cur = raw_cursor
+        self.lastrowid = lastrowid
+        self.rowcount = getattr(raw_cursor, "rowcount", -1)
+
+    def fetchone(self):
+        return self._cur.fetchone()
+
+    def fetchall(self):
+        return self._cur.fetchall()
+
+
+class PostgresConnectionWrapper:
+    """Thin connection wrapper allowing existing SpaceHub queries to run unchanged on PostgreSQL."""
+
+    backend = "postgresql"
+
+    def __init__(self, raw_conn):
+        self._conn = raw_conn
+
+    def execute(self, sql: str, params=()):
+        pg_sql = translate_sql_for_postgres(sql)
+        tbl = _insert_table_name(sql)
+        want_returning = (
+            tbl in SERIAL_ID_TABLES
+            and "RETURNING" not in pg_sql.upper()
+            and "ON CONFLICT DO NOTHING" not in pg_sql.upper()
+        )
+        if want_returning:
+            pg_sql = pg_sql.rstrip(";") + " RETURNING id"
+
+        cur = self._conn.cursor()
+        cur.execute(pg_sql, params or ())
+        last_id = None
+        if want_returning:
+            row = cur.fetchone()
+            if row is not None:
+                last_id = row["id"] if isinstance(row, dict) else row[0]
+        return PostgresCursorWrapper(cur, lastrowid=last_id)
+
+    def executemany(self, sql: str, seq_of_params):
+        pg_sql = translate_sql_for_postgres(sql)
+        cur = self._conn.cursor()
+        cur.executemany(pg_sql, seq_of_params)
+        return PostgresCursorWrapper(cur)
+
+    def executescript(self, script_sql: str):
+        for stmt in script_sql.split(";"):
+            clean = stmt.strip()
+            if clean:
+                self.execute(clean)
+
+    def commit(self):
+        self._conn.commit()
+
+    def rollback(self):
+        self._conn.rollback()
+
+    def close(self):
+        self._conn.close()
+
+
+def _open_postgres_connection(dsn: str) -> PostgresConnectionWrapper:
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+        raw = psycopg.connect(dsn, autocommit=True, row_factory=dict_row)
+        return PostgresConnectionWrapper(raw)
+    except ImportError:
+        try:
+            import psycopg2
+            from psycopg2.extras import RealDictCursor
+            raw = psycopg2.connect(dsn, cursor_factory=RealDictCursor)
+            raw.autocommit = True
+            return PostgresConnectionWrapper(raw)
+        except ImportError as exc:
+            raise RuntimeError(
+                "DATABASE_URL points to PostgreSQL, but neither 'psycopg' nor 'psycopg2' is installed. "
+                "Install dependencies with: pip install -r requirements.txt"
+            ) from exc
+
+
+def get_connection(db_path: str = None):
+    if db_path is None and is_postgres_url():
+        dsn = os.getenv("DATABASE_URL", DATABASE_URL).strip()
+        return _open_postgres_connection(dsn)
+
     path = db_path or DB_PATH
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     conn = sqlite3.connect(path, timeout=30.0, isolation_level=None, check_same_thread=False)
@@ -21,9 +174,18 @@ def get_connection(db_path: str = None) -> sqlite3.Connection:
 
 
 @contextmanager
-def transaction(conn: sqlite3.Connection):
-    """Serializable write lock using BEGIN IMMEDIATE to prevent concurrent booking races."""
-    conn.execute("BEGIN IMMEDIATE;")
+def transaction(conn, lock_key: int = ADVISORY_WRITE_LOCK_KEY):
+    """
+    Serializable write transaction across both backends:
+    - SQLite: BEGIN IMMEDIATE (single-writer database lock)
+    - PostgreSQL: BEGIN + pg_advisory_xact_lock(lock_key) (auto-released on COMMIT/ROLLBACK)
+    """
+    is_pg = getattr(conn, "backend", "sqlite") == "postgresql"
+    if is_pg:
+        conn.execute("BEGIN;")
+        conn.execute("SELECT pg_advisory_xact_lock(?);", (int(lock_key),))
+    else:
+        conn.execute("BEGIN IMMEDIATE;")
     committed = False
     try:
         yield conn
@@ -127,6 +289,7 @@ CREATE TABLE IF NOT EXISTS room_reservations (
     purpose TEXT DEFAULT '',
     expected_attendees INTEGER NOT NULL DEFAULT 1,
     status TEXT NOT NULL CHECK (status IN ('pending_approval', 'confirmed', 'rejected', 'cancelled')),
+    checked_in_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
