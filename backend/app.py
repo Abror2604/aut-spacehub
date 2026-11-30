@@ -1,4 +1,6 @@
 import os
+import secrets
+import time
 import threading
 import uuid
 from datetime import datetime
@@ -128,6 +130,8 @@ def on_startup():
     conn.close()
     if _live_bot_token() and _live_app_url().startswith("https://"):
         threading.Thread(target=_register_telegram_webhook, daemon=True).start()
+    if os.getenv("DISABLE_EXPIRY_LOOP", "false").lower() != "true":
+        threading.Thread(target=_campus_hours_expiry_loop, daemon=True).start()
 
 
 def _queue_notification(conn, user_id: int, event_key: str, notif_type: str, title: str, message: str):
@@ -162,6 +166,170 @@ def _get_setting(conn, key: str, default: str = "") -> str:
 def _default_tashkent_date_time():
     now = datetime.now(APP_TIMEZONE)
     return now.date().isoformat(), now.strftime("%H:%M")
+
+
+def compute_check_in_deadline(res_date: str, start_time: str, end_time: str, grace_minutes: int = 15) -> str:
+    """Calculate check-in deadline in Asia/Tashkent, capped at end_time for short reservations."""
+    s_m = to_mins(start_time)
+    e_m = to_mins(end_time)
+    d_m = min(s_m + max(1, int(grace_minutes)), e_m)
+    hh, mm = d_m // 60, d_m % 60
+    return f"{res_date}T{hh:02d}:{mm:02d}:00+05:00"
+
+
+def sweep_expired_reservations(conn, now_iso_override: Optional[str] = None) -> int:
+    """
+    Idempotent DB-backed auto-cancellation for missed check-ins (no-show) + completion of finished checked-in bookings.
+    Survives server restarts because every reservation stores its persistent check_in_deadline in the DB.
+    """
+    now_iso = now_iso_override or now_tashkent_iso()
+    today_str = now_iso[:10]
+    now_hhmm = now_iso[11:16]
+    expired_count = 0
+
+    with transaction(conn):
+        overdue = conn.execute(
+            """SELECT rr.id, rr.user_id, rr.room_id, rr.booking_code, rr.reservation_date, rr.start_time, rr.end_time, r.name AS room_name
+               FROM room_reservations rr JOIN rooms r ON r.id = rr.room_id
+               WHERE rr.status = 'confirmed'
+                 AND rr.checked_in_at IS NULL
+                 AND rr.check_in_deadline IS NOT NULL
+                 AND rr.check_in_deadline <= ?""",
+            (now_iso,),
+        ).fetchall()
+
+        for row in overdue:
+            cur = conn.execute(
+                """UPDATE room_reservations
+                   SET status = 'no_show', cancelled_at = ?, cancellation_reason = 'Missed check-in deadline (no-show)', updated_at = ?
+                   WHERE id = ? AND status = 'confirmed' AND checked_in_at IS NULL""",
+                (now_iso, now_iso, row["id"]),
+            )
+            if cur.rowcount:
+                expired_count += 1
+                _queue_notification(
+                    conn,
+                    row["user_id"],
+                    f"res_noshow_{row['id']}",
+                    "booking_no_show",
+                    "Reservation Auto-Cancelled (No-Show)",
+                    f"Your booking {row['booking_code']} in {row['room_name']} ({row['reservation_date']} {row['start_time']}–{row['end_time']}) was released because check-in was missed.",
+                )
+
+        # Transition finished checked-in bookings to 'completed'
+        conn.execute(
+            """UPDATE room_reservations
+               SET status = 'completed', updated_at = ?
+               WHERE status = 'checked_in'
+                 AND (reservation_date < ? OR (reservation_date = ? AND end_time <= ?))""",
+            (now_iso, today_str, today_str, now_hhmm),
+        )
+    return expired_count
+
+
+def _campus_hours_expiry_loop():
+    """Runs every 60s ONLY during campus hours (08:00-21:15 Tashkent) so Neon Free sleeps overnight."""
+    while True:
+        time.sleep(60)
+        try:
+            _, hhmm = _default_tashkent_date_time()
+            mins = to_mins(hhmm)
+            if 8 * 60 <= mins <= 21 * 60 + 15:
+                c = get_connection()
+                try:
+                    sweep_expired_reservations(c)
+                finally:
+                    c.close()
+        except Exception:
+            pass
+
+
+def _perform_room_qr_checkin(conn, user: Dict, qr_token: str, now_iso_override: Optional[str] = None) -> Dict:
+    """Validates a physical room QR token against the student's eligible reservation."""
+    sweep_expired_reservations(conn, now_iso_override=now_iso_override)
+    room = conn.execute("SELECT * FROM rooms WHERE qr_token = ? AND is_active = 1", (qr_token,)).fetchone()
+    if not room:
+        return {"ok": False, "code": 404, "message": "Invalid or expired room QR code."}
+
+    now_iso = now_iso_override or now_tashkent_iso()
+    today_str = now_iso[:10]
+    now_m = to_mins(now_iso[11:16])
+
+    # Check if already checked in to this room right now
+    already = conn.execute(
+        """SELECT id, booking_code, start_time, end_time FROM room_reservations
+           WHERE user_id = ? AND room_id = ? AND reservation_date = ? AND status = 'checked_in'""",
+        (user["id"], room["id"], today_str),
+    ).fetchall()
+    for a in already:
+        if to_mins(a["start_time"]) - 15 <= now_m < to_mins(a["end_time"]):
+            return {
+                "ok": False,
+                "code": 409,
+                "message": f"You already checked in to {room['name']} ({a['start_time']}–{a['end_time']}, Code: {a['booking_code']}).",
+            }
+
+    # Find eligible confirmed reservation for THIS room today
+    rows = conn.execute(
+        """SELECT * FROM room_reservations
+           WHERE user_id = ? AND room_id = ? AND reservation_date = ? AND status = 'confirmed'
+           ORDER BY start_time""",
+        (user["id"], room["id"], today_str),
+    ).fetchall()
+
+    for r in rows:
+        s_m = to_mins(r["start_time"])
+        e_m = to_mins(r["end_time"])
+        deadline_iso = r["check_in_deadline"] or compute_check_in_deadline(today_str, r["start_time"], r["end_time"], 15)
+        if now_m < s_m - 15:
+            open_m = max(0, s_m - 15)
+            return {
+                "ok": False,
+                "code": 400,
+                "message": f"Too early to check in for {room['name']} ({r['start_time']}–{r['end_time']}). Check-in opens at {open_m // 60:02d}:{open_m % 60:02d}.",
+            }
+        if now_iso <= deadline_iso and now_m < e_m:
+            with transaction(conn):
+                cur = conn.execute(
+                    """UPDATE room_reservations
+                       SET status = 'checked_in', checked_in_at = ?, updated_at = ?
+                       WHERE id = ? AND status = 'confirmed'""",
+                    (now_iso, now_iso, r["id"]),
+                )
+                if not cur.rowcount:
+                    return {"ok": False, "code": 409, "message": "Reservation already checked in or cancelled."}
+                _queue_notification(
+                    conn,
+                    user["id"],
+                    f"res_qr_checkin_{r['id']}",
+                    "booking_checked_in",
+                    "QR Check-In Confirmed",
+                    f"Checked in to {room['name']} ({today_str} {r['start_time']}–{r['end_time']}). Code: {r['booking_code']}",
+                )
+            return {
+                "ok": True,
+                "code": 200,
+                "reservation_id": r["id"],
+                "room_id": room["id"],
+                "room_name": room["name"],
+                "message": f"✅ Checked in to {room['name']} ({r['start_time']}–{r['end_time']})! Enjoy your study session.",
+            }
+
+    # Check if student has a confirmed booking in a DIFFERENT room today to give helpful guidance
+    other = conn.execute(
+        """SELECT room_id, start_time, end_time FROM room_reservations
+           WHERE user_id = ? AND reservation_date = ? AND status = 'confirmed' ORDER BY start_time LIMIT 1""",
+        (user["id"], today_str),
+    ).fetchone()
+    if other:
+        return {
+            "ok": False,
+            "code": 400,
+            "message": f"Wrong room QR! Your booking today is in Room {other['room_id']} ({other['start_time']}–{other['end_time']}), not {room['name']}.",
+        }
+
+    return {"ok": False, "code": 404, "message": f"No active reservation found for you in {room['name']} right now."}
+
 
 
 # ---------------------------------------------------------------------------
@@ -253,6 +421,7 @@ def list_rooms(
 
     conn = get_connection()
     try:
+        sweep_expired_reservations(conn)
         rows = conn.execute(
             """SELECT r.*, p.access_mode, p.open_time, p.close_time, p.buffer_minutes, p.notes AS perm_notes
                FROM rooms r JOIN room_permissions p ON r.id = p.room_id
@@ -385,12 +554,15 @@ def create_student_reservation(payload: StudentReservationCreate, user: Dict = D
                 raise HTTPException(status_code=409, detail=reason)
 
             ts = now_tashkent_iso()
+            grace_min = int(_get_setting(conn, "check_in_grace_minutes", "15"))
+            deadline_iso = compute_check_in_deadline(payload.reservation_date, payload.start_time, payload.end_time, grace_min)
+            deadline_hhmm = deadline_iso[11:16]
             code = "STU-" + uuid.uuid4().hex[:6].upper()
             cur = conn.execute(
                 """INSERT INTO room_reservations
                    (booking_code, room_id, user_id, reservation_type, reservation_date, start_time, end_time,
-                    purpose, expected_attendees, is_exclusive, status, created_at, updated_at)
-                   VALUES (?, ?, ?, 'student_study', ?, ?, ?, ?, ?, 0, 'confirmed', ?, ?)""",
+                    purpose, expected_attendees, is_exclusive, status, check_in_deadline, created_at, updated_at)
+                   VALUES (?, ?, ?, 'student_study', ?, ?, ?, ?, ?, 0, 'confirmed', ?, ?, ?)""",
                 (
                     code,
                     r["id"],
@@ -400,6 +572,7 @@ def create_student_reservation(payload: StudentReservationCreate, user: Dict = D
                     payload.end_time,
                     payload.purpose,
                     payload.expected_attendees,
+                    deadline_iso,
                     ts,
                     ts,
                 ),
@@ -412,7 +585,7 @@ def create_student_reservation(payload: StudentReservationCreate, user: Dict = D
                 f"res_confirm_{res_id}",
                 "booking_confirmed",
                 "Room Reservation Confirmed",
-                f"{r['name']} ({seats_txt}) booked on {payload.reservation_date} ({payload.start_time}–{payload.end_time}). Code: {code}",
+                f"{r['name']} ({seats_txt}) booked on {payload.reservation_date} ({payload.start_time}–{payload.end_time}). Code: {code}. Scan the room QR or check in by {deadline_hhmm} to keep your seat.",
             )
             return {
                 "id": res_id,
@@ -425,6 +598,7 @@ def create_student_reservation(payload: StudentReservationCreate, user: Dict = D
                 "seats_reserved": payload.expected_attendees,
                 "room_capacity": int(r["capacity"]),
                 "seats_remaining": max(0, remaining_before - payload.expected_attendees),
+                "check_in_deadline": deadline_iso,
                 "status": "confirmed",
             }
     finally:
@@ -445,7 +619,7 @@ def cancel_reservation(reservation_id: int, user: Dict = Depends(get_current_use
                 raise HTTPException(status_code=400, detail="Reservation is already cancelled.")
 
             ts = now_tashkent_iso()
-            conn.execute("UPDATE room_reservations SET status = 'cancelled', updated_at = ? WHERE id = ?", (ts, reservation_id))
+            conn.execute("UPDATE room_reservations SET status = 'cancelled', cancelled_at = ?, cancellation_reason = 'Cancelled by user', updated_at = ? WHERE id = ?", (ts, ts, reservation_id))
             _queue_notification(
                 conn,
                 row["user_id"],
@@ -520,7 +694,7 @@ def check_in_reservation(reservation_id: int, user: Dict = Depends(get_current_u
             if row["reservation_date"] < today_str or (row["reservation_date"] == today_str and now_m >= end_m):
                 raise HTTPException(status_code=400, detail="This reservation window has already ended.")
             ts = now_tashkent_iso()
-            conn.execute("UPDATE room_reservations SET checked_in_at = ?, updated_at = ? WHERE id = ?", (ts, ts, reservation_id))
+            conn.execute("UPDATE room_reservations SET status = 'checked_in', checked_in_at = ?, updated_at = ? WHERE id = ?", (ts, ts, reservation_id))
             _queue_notification(
                 conn,
                 user["id"],
@@ -549,8 +723,8 @@ def list_sessions(
     try:
         sql = """SELECT s.*, r.name AS room_name, r.floor
                  FROM study_sessions s JOIN rooms r ON s.room_id = r.id
-                 WHERE s.status = 'active' AND s.is_public = 1"""
-        params: List = []
+                 WHERE s.status = 'active' AND s.is_public = 1 AND s.session_date >= ?"""
+        params: List = [_default_tashkent_date_time()[0]]
         if session_type and session_type in ("quiet", "collaboration", "club_event"):
             sql += " AND s.session_type = ?"
             params.append(session_type)
@@ -724,9 +898,9 @@ def my_bookings(user: Dict = Depends(get_current_user)):
                     rr["reservation_date"], rr["start_time"], rr["end_time"], rr.get("checked_in_at")
                 ) if rr["status"] == "confirmed" else rr["status"],
             }
-            if rr["status"] in ("cancelled", "rejected"):
+            if rr["status"] in ("cancelled", "rejected", "no_show"):
                 cancelled.append(item)
-            elif rr["reservation_date"] < today_str:
+            elif rr["status"] == "completed" or rr["reservation_date"] < today_str:
                 past.append(item)
             else:
                 upcoming.append(item)
@@ -1159,6 +1333,11 @@ def admin_update_settings(payload: AdminSettingsUpdate, user: Dict = Depends(get
                 conn.execute("UPDATE platform_settings SET value = ? WHERE key = 'max_group_seats'", (str(payload.max_group_seats),))
                 _log_admin(conn, user["id"], "update_setting", "platform_settings", "max_group_seats", str(payload.max_group_seats))
                 updated["max_group_seats"] = payload.max_group_seats
+            if payload.check_in_grace_minutes is not None:
+                conn.execute("INSERT OR IGNORE INTO platform_settings (key, value) VALUES ('check_in_grace_minutes', ?)", (str(payload.check_in_grace_minutes),))
+                conn.execute("UPDATE platform_settings SET value = ? WHERE key = 'check_in_grace_minutes'", (str(payload.check_in_grace_minutes),))
+                _log_admin(conn, user["id"], "update_setting", "platform_settings", "check_in_grace_minutes", str(payload.check_in_grace_minutes))
+                updated["check_in_grace_minutes"] = payload.check_in_grace_minutes
             return {"updated": updated}
     finally:
         conn.close()
@@ -1336,6 +1515,77 @@ def admin_create_session(payload: AdminSessionCreate, user: Dict = Depends(get_c
 
 
 # ---------------------------------------------------------------------------
+
+
+@app.post("/api/qr/check-in/{qr_token}")
+def api_qr_check_in(qr_token: str, user: Dict = Depends(get_current_user)):
+    conn = get_connection()
+    try:
+        res = _perform_room_qr_checkin(conn, user, qr_token)
+        if not res["ok"]:
+            raise HTTPException(status_code=res["code"], detail=res["message"])
+        return res
+    finally:
+        conn.close()
+
+
+@app.get("/api/admin/qr-codes")
+def admin_list_qr_codes(user: Dict = Depends(get_current_user)):
+    require_admin(user)
+    conn = get_connection()
+    try:
+        bot_username = os.getenv("TELEGRAM_BOT_USERNAME", "aut_spacehub_bot").lstrip("@")
+        rows = conn.execute("SELECT id, name, floor, capacity, qr_token FROM rooms WHERE is_active = 1 ORDER BY floor, id").fetchall()
+        return {
+            "rooms": [
+                {
+                    "room_id": r["id"],
+                    "name": r["name"],
+                    "floor": r["floor"],
+                    "capacity": r["capacity"],
+                    "qr_token": r["qr_token"],
+                    "qr_url": f"https://t.me/{bot_username}?start=ci_{r['qr_token']}",
+                }
+                for r in rows
+            ]
+        }
+    finally:
+        conn.close()
+
+
+@app.post("/api/admin/rooms/{room_id}/rotate-qr")
+def admin_rotate_room_qr(room_id: str, user: Dict = Depends(get_current_user)):
+    require_admin(user)
+    conn = get_connection()
+    try:
+        with transaction(conn):
+            r = conn.execute("SELECT id, name FROM rooms WHERE id = ?", (room_id,)).fetchone()
+            if not r:
+                raise HTTPException(status_code=404, detail="Room not found.")
+            new_tok = f"rm{room_id}_{secrets.token_urlsafe(8).replace('-', '').replace('_', '')[:10]}"
+            conn.execute("UPDATE rooms SET qr_token = ? WHERE id = ?", (new_tok, room_id))
+            _log_admin(conn, user["id"], "rotate_qr_token", "room", room_id, "Regenerated doorway QR token")
+            bot_username = os.getenv("TELEGRAM_BOT_USERNAME", "aut_spacehub_bot").lstrip("@")
+            return {"room_id": room_id, "qr_token": new_tok, "qr_url": f"https://t.me/{bot_username}?start=ci_{new_tok}"}
+    finally:
+        conn.close()
+
+
+@app.delete("/api/admin/sessions/{session_id}")
+def admin_delete_session(session_id: int, user: Dict = Depends(get_current_user)):
+    require_admin(user)
+    conn = get_connection()
+    try:
+        with transaction(conn):
+            s = conn.execute("SELECT id, title FROM study_sessions WHERE id = ?", (session_id,)).fetchone()
+            if not s:
+                raise HTTPException(status_code=404, detail="Session not found.")
+            conn.execute("UPDATE study_sessions SET status = 'cancelled' WHERE id = ?", (session_id,))
+            _log_admin(conn, user["id"], "cancel_session", "study_session", str(session_id), s["title"])
+            return {"session_id": session_id, "status": "cancelled"}
+    finally:
+        conn.close()
+
 # TELEGRAM BOT WEBHOOK (LIVE /start, /rooms, /bookings, /help)
 # ---------------------------------------------------------------------------
 @app.post("/telegram/webhook")
@@ -1362,6 +1612,20 @@ async def telegram_webhook(request: Request):
     cmd = text.split()[0].lower().split("@")[0] if text.startswith("/") else ""
 
     if cmd == "/start":
+        parts = text.split(maxsplit=1)
+        start_arg = parts[1].strip() if len(parts) > 1 else ""
+        if start_arg.startswith("ci_") and tg_id:
+            qr_tok = start_arg[3:].strip()
+            conn = get_connection()
+            try:
+                from .auth import resolve_user_from_db
+                full_name = f"{from_user.get('first_name', '')} {from_user.get('last_name', '')}".strip() or "AUT Student"
+                u = resolve_user_from_db(conn, str(tg_id), full_name, from_user.get("username", ""))
+                res = _perform_room_qr_checkin(conn, u, qr_tok)
+                _send_telegram_message_async(chat_id, res["message"], include_open_btn=True)
+            finally:
+                conn.close()
+            return {"ok": True}
         reply = (
             f"👋 <b>Welcome to AUT SpaceHub, {first_name}!</b>\n\n"
             "Find live free classrooms at <b>AUT Beshyogoch Campus</b>, book quiet study slots, "
