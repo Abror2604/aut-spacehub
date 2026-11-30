@@ -379,6 +379,7 @@ def init_db(db_path: str = None, seed: bool = True):
     for alter_sql in (
         "ALTER TABLE room_reservations ADD COLUMN checked_in_at TEXT",
         "ALTER TABLE room_reservations ADD COLUMN is_exclusive INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE users ADD COLUMN show_name_in_occupancy INTEGER NOT NULL DEFAULT 0",
     ):
         try:
             conn.execute(alter_sql)

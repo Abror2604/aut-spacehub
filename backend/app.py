@@ -31,6 +31,7 @@ from .schemas import (
     ClubEventUpdate,
     SessionJoinRequest,
     StudentReservationCreate,
+    UserPrivacyUpdate,
 )
 
 app = FastAPI(title="AUT SpaceHub API", version="2.0.0")
@@ -219,6 +220,19 @@ def get_me(user: Dict = Depends(get_current_user)):
 
 
 # ---------------------------------------------------------------------------
+
+
+@app.patch("/api/me/privacy")
+def update_my_privacy(payload: UserPrivacyUpdate, user: Dict = Depends(get_current_user)):
+    conn = get_connection()
+    try:
+        with transaction(conn):
+            val = 1 if payload.show_name_in_occupancy else 0
+            conn.execute("UPDATE users SET show_name_in_occupancy = ? WHERE id = ?", (val, user["id"]))
+            return {"show_name_in_occupancy": bool(val)}
+    finally:
+        conn.close()
+
 # STUDENT: ROOMS & AUTHORITATIVE AVAILABILITY
 # ---------------------------------------------------------------------------
 @app.get("/api/rooms")
@@ -1370,8 +1384,12 @@ async def telegram_webhook(request: Request):
             free_lines = []
             for r in rooms:
                 avail = compute_room_availability(conn, r, r, date_str, time_str)
-                if avail["status"] == "free_now":
-                    free_lines.append(f"• <b>{r['name']}</b> — {avail['status_label']}")
+                if avail["status"] in ("available", "closing_soon"):
+                    free_lines.append(
+                        f"• <b>{r['name']}</b> — {avail['occupied_seats']}/{avail['capacity']} occupied · {avail['available_seats']} free"
+                    )
+                elif avail["status"] == "occupied":
+                    free_lines.append(f"• <b>{r['name']}</b> — FULL · {avail['capacity']}/{avail['capacity']}")
         finally:
             conn.close()
         if free_lines:
