@@ -1,3 +1,5 @@
+import csv
+import io
 import os
 import secrets
 import time
@@ -8,7 +10,7 @@ from typing import Dict, List, Optional
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from .auth import get_current_user, require_admin, require_club_leader
 from .availability import check_capacity_available, compute_peak_occupancy, compute_room_availability, get_room_blocking_events, is_interval_free, to_mins
 from .config import (
@@ -382,6 +384,8 @@ def get_me(user: Dict = Depends(get_current_user)):
             "timezone": TIMEZONE_NAME,
             "notifications": notifs,
             "max_group_seats": int(_get_setting(conn, "max_group_seats", "6")),
+            "check_in_grace_minutes": int(_get_setting(conn, "check_in_grace_minutes", "15")),
+            "sessions": [dict(s) for s in conn.execute("SELECT s.*, r.name AS room_name FROM study_sessions s JOIN rooms r ON s.room_id=r.id WHERE s.status='active' ORDER BY s.session_date, s.start_time").fetchall()],
         }
     finally:
         conn.close()
@@ -557,7 +561,7 @@ def create_student_reservation(payload: StudentReservationCreate, user: Dict = D
             grace_min = int(_get_setting(conn, "check_in_grace_minutes", "15"))
             deadline_iso = compute_check_in_deadline(payload.reservation_date, payload.start_time, payload.end_time, grace_min)
             deadline_hhmm = deadline_iso[11:16]
-            code = "STU-" + uuid.uuid4().hex[:6].upper()
+            code = "AUT-" + uuid.uuid4().hex[:6].upper()
             cur = conn.execute(
                 """INSERT INTO room_reservations
                    (booking_code, room_id, user_id, reservation_type, reservation_date, start_time, end_time,
@@ -1583,6 +1587,185 @@ def admin_delete_session(session_id: int, user: Dict = Depends(get_current_user)
             conn.execute("UPDATE study_sessions SET status = 'cancelled' WHERE id = ?", (session_id,))
             _log_admin(conn, user["id"], "cancel_session", "study_session", str(session_id), s["title"])
             return {"session_id": session_id, "status": "cancelled"}
+    finally:
+        conn.close()
+
+
+
+@app.get("/api/admin/analytics")
+def admin_analytics(
+    start_date: Optional[str] = Query(default=None),
+    end_date: Optional[str] = Query(default=None),
+    room_id: Optional[str] = Query(default=None),
+    user: Dict = Depends(get_current_user),
+):
+    require_admin(user)
+    conn = get_connection()
+    try:
+        sweep_expired_reservations(conn)
+        sql = "SELECT rr.*, r.name AS room_name, r.capacity AS room_capacity, r.room_type FROM room_reservations rr JOIN rooms r ON r.id = rr.room_id WHERE 1=1"
+        params: List = []
+        if start_date:
+            sql += " AND rr.reservation_date >= ?"
+            params.append(start_date)
+        if end_date:
+            sql += " AND rr.reservation_date <= ?"
+            params.append(end_date)
+        if room_id:
+            sql += " AND rr.room_id = ?"
+            params.append(room_id)
+
+        rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+        total_res = len(rows)
+        unique_students = len({r["user_id"] for r in rows})
+        total_seats = sum(int(r["expected_attendees"] or 1) for r in rows)
+        checked_in = sum(1 for r in rows if r["status"] in ("checked_in", "completed") or r.get("checked_in_at"))
+        cancelled = sum(1 for r in rows if r["status"] == "cancelled")
+        no_shows = sum(1 for r in rows if r["status"] == "no_show")
+        seats_reclaimed = sum(int(r["expected_attendees"] or 1) for r in rows if r["status"] == "no_show")
+        avg_seats = round(total_seats / total_res, 2) if total_res else 0.0
+        checkin_rate = round((checked_in / total_res) * 100, 1) if total_res else 0.0
+        noshow_rate = round((no_shows / total_res) * 100, 1) if total_res else 0.0
+        cancel_rate = round((cancelled / total_res) * 100, 1) if total_res else 0.0
+
+        # Room breakdown
+        all_rooms = [dict(r) for r in conn.execute("SELECT id, name, floor, room_type, capacity FROM rooms WHERE is_active = 1 ORDER BY floor, id").fetchall()]
+        room_stats = {}
+        for rm in all_rooms:
+            room_stats[rm["id"]] = {
+                "room_id": rm["id"],
+                "name": rm["name"],
+                "capacity": int(rm["capacity"]),
+                "room_type": rm["room_type"],
+                "bookings": 0,
+                "seats_booked": 0,
+                "checked_in": 0,
+                "no_shows": 0,
+            }
+        peak_hours = {f"{h:02d}:00": 0 for h in range(8, 21)}
+        weekday_counts = {"Monday": 0, "Tuesday": 0, "Wednesday": 0, "Thursday": 0, "Friday": 0, "Saturday": 0, "Sunday": 0}
+
+        from .availability import weekday_name
+        for r in rows:
+            st = room_stats.get(r["room_id"])
+            seats = int(r["expected_attendees"] or 1)
+            if st:
+                st["bookings"] += 1
+                st["seats_booked"] += seats
+                if r["status"] in ("checked_in", "completed") or r.get("checked_in_at"):
+                    st["checked_in"] += 1
+                if r["status"] == "no_show":
+                    st["no_shows"] += 1
+            s_h = to_mins(r["start_time"]) // 60
+            e_h = max(s_h + 1, (to_mins(r["end_time"]) + 59) // 60)
+            for h in range(max(8, s_h), min(21, e_h)):
+                peak_hours[f"{h:02d}:00"] += seats
+            try:
+                dow = weekday_name(r["reservation_date"])
+                if dow in weekday_counts:
+                    weekday_counts[dow] += seats
+            except Exception:
+                pass
+
+        room_list = sorted(room_stats.values(), key=lambda x: (-x["seats_booked"], x["room_id"]))
+        club_events_cnt = conn.execute("SELECT COUNT(*) AS cnt FROM club_events").fetchone()["cnt"]
+        session_regs_cnt = conn.execute("SELECT COUNT(*) AS cnt FROM session_registrations WHERE status = 'confirmed'").fetchone()["cnt"]
+        total_users = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()["cnt"]
+
+        return {
+            "filters": {"start_date": start_date, "end_date": end_date, "room_id": room_id},
+            "kpis": {
+                "total_reservations": total_res,
+                "unique_booking_students": unique_students,
+                "total_registered_users": total_users,
+                "total_seats_booked": total_seats,
+                "avg_seats_per_booking": avg_seats,
+                "checked_in_count": checked_in,
+                "checkin_rate_pct": checkin_rate,
+                "cancelled_count": cancelled,
+                "cancel_rate_pct": cancel_rate,
+                "no_show_count": no_shows,
+                "no_show_rate_pct": noshow_rate,
+                "seats_reclaimed_by_qr": seats_reclaimed,
+                "club_events_count": club_events_cnt,
+                "session_registrations_count": session_regs_cnt,
+            },
+            "rooms": room_list,
+            "peak_hours": [{"hour": k, "seats": v} for k, v in peak_hours.items()],
+            "weekdays": [{"day": k, "seats": v} for k, v in weekday_counts.items()],
+        }
+    finally:
+        conn.close()
+
+
+@app.get("/api/admin/export.csv")
+def admin_export_csv(
+    start_date: Optional[str] = Query(default=None),
+    end_date: Optional[str] = Query(default=None),
+    user: Dict = Depends(get_current_user),
+):
+    require_admin(user)
+    conn = get_connection()
+    try:
+        sweep_expired_reservations(conn)
+        sql = """SELECT rr.booking_code, rr.room_id, r.name AS room_name, r.capacity AS room_capacity,
+                        r.room_type, rr.reservation_type, rr.reservation_date, rr.start_time, rr.end_time,
+                        rr.expected_attendees, rr.status, rr.checked_in_at, rr.cancelled_at,
+                        rr.cancellation_reason, rr.created_at
+                 FROM room_reservations rr JOIN rooms r ON r.id = rr.room_id WHERE 1=1"""
+        params: List = []
+        if start_date:
+            sql += " AND rr.reservation_date >= ?"
+            params.append(start_date)
+        if end_date:
+            sql += " AND rr.reservation_date <= ?"
+            params.append(end_date)
+        sql += " ORDER BY rr.reservation_date DESC, rr.start_time DESC"
+
+        rows = conn.execute(sql, params).fetchall()
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow([
+            "Booking Code", "Room ID", "Room Name", "Room Capacity", "Room Type",
+            "Booking Type", "Date", "Start", "End", "Seats Reserved",
+            "Status", "Checked In At", "Cancelled At", "Cancellation Reason", "Created At"
+        ])
+        for r in rows:
+            writer.writerow([
+                r["booking_code"], r["room_id"], r["room_name"], r["room_capacity"], r["room_type"],
+                r["reservation_type"], r["reservation_date"], r["start_time"], r["end_time"],
+                r["expected_attendees"], r["status"], r["checked_in_at"] or "", r["cancelled_at"] or "",
+                r["cancellation_reason"] or "", r["created_at"]
+            ])
+        return Response(
+            content=buf.getvalue(),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": "attachment; filename=aut_spacehub_analytics_report.csv"},
+        )
+    finally:
+        conn.close()
+
+
+@app.get("/api/admin/backup.json")
+def admin_download_backup(user: Dict = Depends(get_current_user)):
+    require_admin(user)
+    conn = get_connection()
+    try:
+        tables = [
+            "users", "user_roles", "clubs", "club_leaders", "rooms", "room_permissions",
+            "classroom_schedules", "schedule_exceptions", "room_reservations",
+            "study_sessions", "club_events", "session_registrations",
+            "notifications", "admin_actions", "platform_settings",
+        ]
+        dump = {"exported_at": now_tashkent_iso(), "service": "AUT SpaceHub", "tables": {}}
+        for tbl in tables:
+            dump["tables"][tbl] = [dict(r) for r in conn.execute(f"SELECT * FROM {tbl}").fetchall()]
+        import json
+        return Response(
+            content=json.dumps(dump, indent=2, ensure_ascii=False),
+            media_type="application/json; charset=utf-8",
+            headers={"Content-Disposition": "attachment; filename=aut_spacehub_full_backup.json"},
+        )
     finally:
         conn.close()
 
