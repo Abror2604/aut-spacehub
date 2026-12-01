@@ -1258,6 +1258,13 @@ def admin_overview(user: Dict = Depends(get_current_user)):
             "audit_log": audit,
             "club_auto_approve": _get_setting(conn, "club_auto_approve", "false") == "true",
             "max_group_seats": int(_get_setting(conn, "max_group_seats", "6")),
+            "check_in_grace_minutes": int(_get_setting(conn, "check_in_grace_minutes", "15")),
+            "sessions": [
+                dict(s)
+                for s in conn.execute(
+                    "SELECT s.*, r.name AS room_name FROM study_sessions s JOIN rooms r ON s.room_id = r.id WHERE s.status = 'active' ORDER BY s.session_date, s.start_time"
+                ).fetchall()
+            ],
         }
     finally:
         conn.close()
