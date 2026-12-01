@@ -102,8 +102,23 @@
       return data;
     }
 
-    async function downloadFile(url, filename) {
+    async function downloadFile(url, filename, btnEl) {
+      const origText = btnEl ? btnEl.textContent : '';
+      const note = document.getElementById('statusNote');
       try {
+        if (btnEl) { btnEl.disabled = true; btnEl.textContent = 'Sending...'; }
+        // Inside Telegram Mini App, browser blob downloads are blocked — send file directly to Admin's Telegram chat!
+        if (tg && tg.initData) {
+          const sep = url.includes('?') ? '&' : '?';
+          const data = await api(url + sep + 'deliver=telegram');
+          if (note) note.textContent = 'Sent ' + (data.filename || filename) + ' to your bot chat!';
+          if (tg.showAlert) {
+            tg.showAlert('File sent! Open your @aut_spacehub_bot chat to view, download, or forward ' + (data.filename || filename) + '.');
+          } else {
+            alert('File sent to your @aut_spacehub_bot chat!');
+          }
+          return;
+        }
         const res = await fetch(url, { headers: authHeaders() });
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const blob = await res.blob();
@@ -113,8 +128,12 @@
         document.body.appendChild(a);
         a.click();
         a.remove();
+        if (note) note.textContent = 'Downloaded ' + filename;
       } catch (e) {
-        alert('Download failed: ' + e.message);
+        if (tg && tg.showAlert) tg.showAlert('Export failed: ' + e.message);
+        else alert('Export failed: ' + e.message);
+      } finally {
+        if (btnEl) { btnEl.disabled = false; btnEl.textContent = origText; }
       }
     }
 
@@ -548,14 +567,14 @@
     }
 
     document.getElementById('refreshBtn').addEventListener('click', loadAll);
-    document.getElementById('exportCsvBtn').addEventListener('click', () => {
+    document.getElementById('exportCsvBtn').addEventListener('click', (e) => {
       const q = new URLSearchParams();
       if (state.filters.start_date) q.set('start_date', state.filters.start_date);
       if (state.filters.end_date) q.set('end_date', state.filters.end_date);
-      downloadFile('/api/admin/export.csv' + (q.toString() ? '?' + q.toString() : ''), 'aut_spacehub_analytics_report.csv');
+      downloadFile('/api/admin/export.csv' + (q.toString() ? '?' + q.toString() : ''), 'aut_spacehub_analytics_report.csv', e.currentTarget);
     });
-    document.getElementById('backupJsonBtn').addEventListener('click', () => {
-      downloadFile('/api/admin/backup.json', 'aut_spacehub_full_backup.json');
+    document.getElementById('backupJsonBtn').addEventListener('click', (e) => {
+      downloadFile('/api/admin/backup.json', 'aut_spacehub_full_backup.json', e.currentTarget);
     });
     loadAll();
   </script>
