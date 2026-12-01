@@ -35,15 +35,16 @@ def verify_telegram_init_data(init_data: str, bot_token: str) -> Dict:
     return json.loads(user_raw)
 
 
-def resolve_user_from_db(conn, telegram_id: str, full_name: str = "AUT Student", username: str = "") -> Dict:
+def resolve_user_from_db(conn, telegram_id: str, full_name: str = "AUT Student", username: str = "", language_code: str = "", is_premium: bool = False, photo_url: str = "") -> Dict:
     tg_id = str(telegram_id)
     row = conn.execute("SELECT * FROM users WHERE telegram_id = ?", (tg_id,)).fetchone()
     ts = now_tashkent_iso()
 
     if not row:
         cur = conn.execute(
-            "INSERT INTO users (telegram_id, username, full_name, created_at) VALUES (?, ?, ?, ?)",
-            (tg_id, username, full_name, ts),
+            """INSERT INTO users (telegram_id, username, full_name, language_code, is_premium, photo_url, last_active_at, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (tg_id, username, full_name, language_code or "", 1 if is_premium else 0, photo_url or "", ts, ts),
         )
         user_id = cur.lastrowid
         conn.execute(
@@ -65,10 +66,17 @@ def resolve_user_from_db(conn, telegram_id: str, full_name: str = "AUT Student",
                 )
         row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
     else:
-        # Keep display name / username synced with live Telegram profile
-        if full_name and full_name != "AUT Student" and (row["full_name"] != full_name or (username and row["username"] != username)):
-            conn.execute("UPDATE users SET full_name = ?, username = ? WHERE id = ?", (full_name, username or row["username"], row["id"]))
-            row = conn.execute("SELECT * FROM users WHERE id = ?", (row["id"],)).fetchone()
+        # Keep live Telegram profile fields & last_active_at updated on every open/request
+        new_full = full_name if (full_name and full_name != "AUT Student") else row["full_name"]
+        new_un = username or row["username"] or ""
+        new_lang = language_code or (row["language_code"] if "language_code" in row.keys() else "") or ""
+        new_prem = 1 if is_premium else (int(row["is_premium"]) if "is_premium" in row.keys() and row["is_premium"] else 0)
+        new_photo = photo_url or (row["photo_url"] if "photo_url" in row.keys() else "") or ""
+        conn.execute(
+            "UPDATE users SET full_name = ?, username = ?, language_code = ?, is_premium = ?, photo_url = ?, last_active_at = ? WHERE id = ?",
+            (new_full, new_un, new_lang, new_prem, new_photo, ts, row["id"]),
+        )
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (row["id"],)).fetchone()
 
     roles = [
         r["role"]
@@ -121,7 +129,15 @@ def get_current_user(
                 raise HTTPException(status_code=401, detail="Server TELEGRAM_BOT_TOKEN not configured.")
 
             full_name = f"{tg_user.get('first_name', '')} {tg_user.get('last_name', '')}".strip() or "AUT Student"
-            return resolve_user_from_db(conn, str(tg_user["id"]), full_name, tg_user.get("username", ""))
+            return resolve_user_from_db(
+                conn,
+                str(tg_user["id"]),
+                full_name,
+                tg_user.get("username", ""),
+                tg_user.get("language_code", ""),
+                bool(tg_user.get("is_premium", False)),
+                tg_user.get("photo_url", ""),
+            )
 
         if DEMO_MODE and x_demo_telegram_id:
             return resolve_user_from_db(conn, str(x_demo_telegram_id), f"AUT User {x_demo_telegram_id}", "")

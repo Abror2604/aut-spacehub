@@ -42,8 +42,40 @@
       overview: null,
       analytics: null,
       qrRooms: [],
-      filters: { start_date: '', end_date: '', room_id: '' }
+      filters: { start_date: '', end_date: '', room_id: '', preset: 'all' },
+      userSearch: ''
     };
+
+
+    const LANG_NAMES = { en: 'English', uz: 'Uzbek', ru: 'Russian', tr: 'Turkish', ko: 'Korean', de: 'German', fr: 'French', es: 'Spanish', ar: 'Arabic' };
+    function fmtLang(code) {
+      if (!code) return 'Unknown';
+      const c = String(code).toLowerCase().slice(0, 2);
+      return LANG_NAMES[c] || code.toUpperCase();
+    }
+    function fmtTs(iso) {
+      if (!iso) return '—';
+      const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+      if (!m) return String(iso);
+      const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+      const mon = months[Number.parseInt(m[2], 10) - 1] || m[2];
+      return `${m[3]} ${mon} ${m[1]}, ${m[4]}:${m[5]}`;
+    }
+    function isoDaysAgo(n) {
+      const dt = new Date(Date.now() - n * 86400000);
+      const y = dt.getFullYear();
+      const m = String(dt.getMonth() + 1).padStart(2, '0');
+      const d = String(dt.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+    function setDatePreset(preset) {
+      state.filters.preset = preset;
+      if (preset === 'all') { state.filters.start_date = ''; state.filters.end_date = ''; }
+      else if (preset === 'today') { const t = isoDaysAgo(0); state.filters.start_date = t; state.filters.end_date = t; }
+      else if (preset === '7d') { state.filters.start_date = isoDaysAgo(7); state.filters.end_date = isoDaysAgo(0); }
+      else if (preset === '30d') { state.filters.start_date = isoDaysAgo(30); state.filters.end_date = isoDaysAgo(0); }
+      loadAll();
+    }
 
     function esc(v) {
       return String(v == null ? '' : v)
@@ -174,6 +206,7 @@
     function renderTabs() {
       const tabs = [
         { id: 'analytics', label: '📊 Rector Analytics' },
+        { id: 'users', label: '👥 Users' },
         { id: 'reservations', label: '📋 Bookings' },
         { id: 'sessions', label: '🎯 Sessions & Clubs' },
         { id: 'rooms', label: '🏫 Rooms & Rules' },
@@ -196,17 +229,25 @@
 
       return `
         <div class="space-y-4">
-          <div class="bg-white rounded-2xl border border-neutral-200 p-4 flex flex-wrap items-end gap-2.5 text-xs">
-            <div><label class="block text-[10px] font-bold uppercase text-neutral-500 mb-1">From Date</label><input id="fltStart" type="date" value="${esc(state.filters.start_date)}" class="px-2.5 py-1.5 border border-neutral-300 rounded-lg" /></div>
-            <div><label class="block text-[10px] font-bold uppercase text-neutral-500 mb-1">To Date</label><input id="fltEnd" type="date" value="${esc(state.filters.end_date)}" class="px-2.5 py-1.5 border border-neutral-300 rounded-lg" /></div>
-            <div>
-              <label class="block text-[10px] font-bold uppercase text-neutral-500 mb-1">Room</label>
-              <select id="fltRoom" class="px-2.5 py-1.5 border border-neutral-300 rounded-lg bg-white">
-                <option value="">All Rooms</option>
-                ${(state.overview.rooms || []).map(r => `<option value="${esc(r.id)}" ${state.filters.room_id === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}
-              </select>
+          <div class="bg-white rounded-2xl border border-neutral-200 p-4 space-y-3 text-xs">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-[10px] font-bold uppercase text-neutral-500 mr-1">Quick Range:</span>
+              ${[['all','All Time'],['today','Today'],['7d','Last 7 Days'],['30d','Last 30 Days']].map(([k,l]) => `
+                <button type="button" onclick="setDatePreset('${k}')" class="px-3 py-1 rounded-full text-[11px] font-bold border ${state.filters.preset === k ? 'bg-[#80003C] text-white border-[#80003C]' : 'bg-neutral-50 text-neutral-700 border-neutral-300'}">${l}</button>
+              `).join('')}
             </div>
-            <button type="button" id="applyFltBtn" class="px-4 py-1.5 rounded-lg bg-[#80003C] text-white font-bold">Apply Filter</button>
+            <div class="flex flex-wrap items-end gap-2.5">
+              <div><label class="block text-[10px] font-bold uppercase text-neutral-500 mb-1">From (YYYY-MM-DD)</label><input id="fltStart" type="text" placeholder="2026-12-01" value="${esc(state.filters.start_date)}" class="w-36 px-2.5 py-1.5 border border-neutral-300 rounded-lg font-mono" /></div>
+              <div><label class="block text-[10px] font-bold uppercase text-neutral-500 mb-1">To (YYYY-MM-DD)</label><input id="fltEnd" type="text" placeholder="2026-12-31" value="${esc(state.filters.end_date)}" class="w-36 px-2.5 py-1.5 border border-neutral-300 rounded-lg font-mono" /></div>
+              <div>
+                <label class="block text-[10px] font-bold uppercase text-neutral-500 mb-1">Room</label>
+                <select id="fltRoom" class="px-2.5 py-1.5 border border-neutral-300 rounded-lg bg-white">
+                  <option value="">All Rooms</option>
+                  ${(state.overview.rooms || []).map(r => `<option value="${esc(r.id)}" ${state.filters.room_id === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}
+                </select>
+              </div>
+              <button type="button" id="applyFltBtn" class="px-4 py-1.5 rounded-lg bg-[#80003C] text-white font-bold">Apply Filter</button>
+            </div>
           </div>
 
           <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
@@ -247,6 +288,49 @@
             </section>
           </div>
         </div>
+      `;
+    }
+
+    function renderUsersTab() {
+      const allUsers = (state.overview && state.overview.users) || [];
+      const q = (state.userSearch || '').toLowerCase();
+      const users = allUsers.filter(u => !q || `${u.full_name} ${u.username} ${u.telegram_id} ${u.phone_number}`.toLowerCase().includes(q));
+      return `
+        <section class="bg-white rounded-2xl border border-neutral-200 p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="font-extrabold text-base">All SpaceHub Users (${users.length} / ${allUsers.length})</h2>
+              <p class="text-[11px] text-neutral-500">Tracks every student who opened @aut_spacehub_bot or the Mini App.</p>
+            </div>
+            <input id="usrSearchInp" type="text" value="${esc(state.userSearch)}" placeholder="Search name, @user, ID, phone..." class="px-3 py-1.5 border border-neutral-300 rounded-xl text-xs w-full sm:w-64" />
+          </div>
+          ${users.length === 0 ? '<p class="text-xs text-neutral-500 py-4 text-center">No users found.</p>' : `
+            <div class="grid sm:grid-cols-2 gap-3 text-xs">
+              ${users.map(u => {
+                const initials = (u.full_name || 'S').split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
+                const avatar = u.photo_url
+                  ? `<img src="${esc(u.photo_url)}" alt="" class="w-11 h-11 rounded-full object-cover border border-neutral-200 shrink-0" />`
+                  : `<div class="w-11 h-11 rounded-full bg-[#80003C] text-white font-extrabold flex items-center justify-center shrink-0">${esc(initials)}</div>`;
+                return `
+                  <div class="p-3.5 rounded-xl border border-neutral-200 flex items-start gap-3">
+                    ${avatar}
+                    <div class="min-w-0 flex-1 space-y-0.5">
+                      <div class="font-extrabold text-sm text-neutral-900 truncate">${esc(u.full_name || 'AUT Student')}</div>
+                      <div class="text-neutral-600"><strong>Username:</strong> ${u.username ? '@' + esc(u.username) : '<span class="text-neutral-400">None</span>'}</div>
+                      <div class="text-neutral-600"><strong>Telegram ID:</strong> <span class="font-mono">${esc(u.telegram_id)}</span></div>
+                      <div class="text-neutral-600"><strong>Phone:</strong> ${u.phone_number ? `<span class="font-mono font-bold text-emerald-800">${esc(u.phone_number)}</span>` : '<span class="text-neutral-400">Not shared yet</span>'}</div>
+                      <div class="text-neutral-600"><strong>Language:</strong> ${esc(fmtLang(u.language_code))} &middot; <strong>Premium:</strong> ${u.is_premium ? 'Yes' : 'No'}</div>
+                      <div class="text-[11px] text-neutral-500 pt-1 border-t border-neutral-100 mt-1">
+                        <div><strong>First opened:</strong> ${esc(fmtTs(u.created_at))}</div>
+                        <div><strong>Last activity:</strong> ${esc(fmtTs(u.last_active_at || u.created_at))}</div>
+                      </div>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          `}
+        </section>
       `;
     }
 
@@ -415,6 +499,7 @@
       const root = document.getElementById('adminRoot');
       root.className = '';
       if (state.tab === 'analytics') root.innerHTML = renderAnalyticsTab();
+      else if (state.tab === 'users') root.innerHTML = renderUsersTab();
       else if (state.tab === 'reservations') root.innerHTML = renderReservationsTab();
       else if (state.tab === 'sessions') root.innerHTML = renderSessionsTab();
       else if (state.tab === 'rooms') root.innerHTML = renderRoomsTab();
@@ -425,10 +510,13 @@
         state.filters.start_date = document.getElementById('fltStart').value;
         state.filters.end_date = document.getElementById('fltEnd').value;
         state.filters.room_id = document.getElementById('fltRoom').value;
+        state.filters.preset = 'custom';
         loadAll();
       });
       const sf = document.getElementById('newSessForm');
       if (sf) sf.addEventListener('submit', createSession);
+      const us = document.getElementById('usrSearchInp');
+      if (us) us.addEventListener('input', (e) => { state.userSearch = e.target.value; render(); });
       const pf = document.getElementById('policyForm');
       if (pf) pf.addEventListener('submit', savePolicySettings);
     }

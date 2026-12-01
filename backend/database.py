@@ -388,6 +388,11 @@ def init_db(db_path: str = None, seed: bool = True):
         "ALTER TABLE room_reservations ADD COLUMN cancellation_reason TEXT DEFAULT ''",
         "ALTER TABLE users ADD COLUMN show_name_in_occupancy INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE rooms ADD COLUMN qr_token TEXT",
+        "ALTER TABLE users ADD COLUMN phone_number TEXT DEFAULT ''",
+        "ALTER TABLE users ADD COLUMN language_code TEXT DEFAULT ''",
+        "ALTER TABLE users ADD COLUMN is_premium INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE users ADD COLUMN photo_url TEXT DEFAULT ''",
+        "ALTER TABLE users ADD COLUMN last_active_at TEXT DEFAULT ''",
     ):
         try:
             conn.execute(alter_sql)
@@ -581,7 +586,7 @@ def seed_campus_data(conn: sqlite3.Connection):
 
         # Open Study Sessions (100% open seats, ZERO fake bookings)
         sessions = [
-            ("QS-101", "quiet", "Quiet Study — Midterms & Reading Focus", "Silent individual workspace for exam prep, essays, and focused coursework.", "301", tomorrow.isoformat(), "12:00", "14:00", 15, 1, None, None, 1, "active", None, ts),
+            ("QS-101", "quiet", "Quiet Study — Final Exam & Reading Focus", "Silent individual workspace for exam prep, essays, and focused coursework.", "301", tomorrow.isoformat(), "12:00", "14:00", 15, 1, None, None, 1, "active", None, ts),
             ("QS-102", "quiet", "Quiet Study — Afternoon Focus Block", "Distraction-free silent study session in the computer lab.", "503", day_after.isoformat(), "13:00", "15:00", 12, 1, None, None, 1, "active", None, ts),
             ("CS-201", "collaboration", "Collaboration — Group Project & Case Prep", "Active, interactive room where discussion and whiteboarding are encouraged. Min 3 students per group.", "302", tomorrow.isoformat(), "14:00", "16:00", 16, 3, 4, None, 1, "active", None, ts),
         ]
