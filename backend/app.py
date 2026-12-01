@@ -1794,6 +1794,40 @@ async def telegram_webhook(request: Request):
 
     cmd = text.split()[0].lower().split("@")[0] if text.startswith("/") else ""
 
+    # Register/update user activity on ANY bot interaction
+    if tg_id:
+        conn_u = get_connection()
+        try:
+            from .auth import resolve_user_from_db
+            fn = f"{from_user.get('first_name', '')} {from_user.get('last_name', '')}".strip() or "AUT Student"
+            u_rec = resolve_user_from_db(
+                conn_u,
+                str(tg_id),
+                fn,
+                from_user.get("username", ""),
+                from_user.get("language_code", ""),
+                bool(from_user.get("is_premium", False)),
+                "",
+            )
+            # Handle shared phone contact from "Share My Contact" button
+            contact = msg.get("contact")
+            if contact and contact.get("phone_number"):
+                # Only accept user's own contact to prevent spoofing
+                if str(contact.get("user_id", tg_id)) == str(tg_id):
+                    phone = str(contact["phone_number"]).strip()
+                    with transaction(conn_u):
+                        conn_u.execute("UPDATE users SET phone_number = ?, last_active_at = ? WHERE id = ?", (phone, now_tashkent_iso(), u_rec["id"]))
+                    # Remove reply keyboard and send SpaceHub launch button
+                    _tg_api_call("sendMessage", {
+                        "chat_id": int(chat_id),
+                        "text": f"✅ Thank you, {first_name}! Your contact ({phone}) is registered with AUT SpaceHub.",
+                        "reply_markup": {"remove_keyboard": True},
+                    })
+                    _send_telegram_message_async(chat_id, "Tap below to open <b>AUT SpaceHub</b> and book a study seat:", include_open_btn=True)
+                    return {"ok": True}
+        finally:
+            conn_u.close()
+
     if cmd == "/start":
         parts = text.split(maxsplit=1)
         start_arg = parts[1].strip() if len(parts) > 1 else ""
@@ -1813,9 +1847,34 @@ async def telegram_webhook(request: Request):
             f"👋 <b>Welcome to AUT SpaceHub, {first_name}!</b>\n\n"
             "Find live free classrooms at <b>AUT Beshyogoch Campus</b>, book quiet study slots, "
             "join Collaboration sessions, or submit club events — all right inside Telegram.\n\n"
-            "Tap the button below to launch SpaceHub, or use /rooms and /bookings anytime."
+            "Tap <b>📱 Share My Contact</b> below to complete your AUT student registration, or tap <b>Open AUT SpaceHub</b>."
         )
         _send_telegram_message_async(chat_id, reply, include_open_btn=True)
+        # Send official Telegram Share My Contact reply keyboard button if not yet registered
+        if tg_id:
+            conn_c = get_connection()
+            try:
+                u_row = conn_c.execute("SELECT phone_number FROM users WHERE telegram_id = ?", (str(tg_id),)).fetchone()
+                has_phone = bool(u_row and (u_row["phone_number"] or "").strip())
+            finally:
+                conn_c.close()
+            if not has_phone:
+                threading.Thread(
+                    target=_tg_api_call,
+                    args=(
+                        "sendMessage",
+                        {
+                            "chat_id": int(chat_id),
+                            "text": "📱 Tap the button below to share your phone number for AUT SpaceHub registration:",
+                            "reply_markup": {
+                                "keyboard": [[{"text": "📱 Share My Contact", "request_contact": True}]],
+                                "resize_keyboard": True,
+                                "one_time_keyboard": True,
+                            },
+                        },
+                    ),
+                    daemon=True,
+                ).start()
         return {"ok": True}
 
     if cmd == "/rooms":
