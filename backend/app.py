@@ -75,6 +75,22 @@ def _tg_api_call(method: str, payload: dict):
         return None
 
 
+def _tg_send_document(chat_id: int, filename: str, content_bytes: bytes, mime_type: str, caption: str = "") -> bool:
+    token = _live_bot_token()
+    if not token or not chat_id:
+        return False
+    try:
+        resp = httpx.post(
+            f"https://api.telegram.org/bot{token}/sendDocument",
+            data={"chat_id": str(int(chat_id)), "caption": caption},
+            files={"document": (filename, content_bytes, mime_type)},
+            timeout=15.0,
+        )
+        return resp.status_code == 200 and bool(resp.json().get("ok"))
+    except Exception:
+        return False
+
+
 def _send_telegram_message_async(chat_id: int, text: str, include_open_btn: bool = True):
     token = _live_bot_token()
     if not token or not chat_id:
@@ -1709,6 +1725,7 @@ def admin_analytics(
 def admin_export_csv(
     start_date: Optional[str] = Query(default=None),
     end_date: Optional[str] = Query(default=None),
+    deliver: Optional[str] = Query(default=None),
     user: Dict = Depends(get_current_user),
 ):
     require_admin(user)
@@ -1744,8 +1761,22 @@ def admin_export_csv(
                 r["expected_attendees"], r["status"], r["checked_in_at"] or "", r["cancelled_at"] or "",
                 r["cancellation_reason"] or "", r["created_at"]
             ])
+        csv_text = buf.getvalue()
+        if deliver == "telegram":
+            fname = f"aut_spacehub_analytics_{now_tashkent_iso()[:10]}.csv"
+            rng = f"{start_date or 'All'} to {end_date or 'All'}"
+            ok = _tg_send_document(
+                int(user["telegram_id"]),
+                fname,
+                csv_text.encode("utf-8-sig"),
+                "text/csv",
+                f"📊 AUT SpaceHub Analytics Report ({rng})",
+            )
+            if not ok:
+                raise HTTPException(status_code=502, detail="Could not send CSV to Telegram chat.")
+            return {"ok": True, "delivered": "telegram", "filename": fname}
         return Response(
-            content=buf.getvalue(),
+            content=csv_text.encode("utf-8-sig"),
             media_type="text/csv; charset=utf-8",
             headers={"Content-Disposition": "attachment; filename=aut_spacehub_analytics_report.csv"},
         )
@@ -1754,7 +1785,10 @@ def admin_export_csv(
 
 
 @app.get("/api/admin/backup.json")
-def admin_download_backup(user: Dict = Depends(get_current_user)):
+def admin_download_backup(
+    deliver: Optional[str] = Query(default=None),
+    user: Dict = Depends(get_current_user),
+):
     require_admin(user)
     conn = get_connection()
     try:
@@ -1768,8 +1802,21 @@ def admin_download_backup(user: Dict = Depends(get_current_user)):
         for tbl in tables:
             dump["tables"][tbl] = [dict(r) for r in conn.execute(f"SELECT * FROM {tbl}").fetchall()]
         import json
+        json_text = json.dumps(dump, indent=2, ensure_ascii=False)
+        if deliver == "telegram":
+            fname = f"aut_spacehub_backup_{now_tashkent_iso()[:10]}.json"
+            ok = _tg_send_document(
+                int(user["telegram_id"]),
+                fname,
+                json_text.encode("utf-8"),
+                "application/json",
+                f"💾 AUT SpaceHub Full Database Backup ({now_tashkent_iso()[:10]})",
+            )
+            if not ok:
+                raise HTTPException(status_code=502, detail="Could not send backup to Telegram chat.")
+            return {"ok": True, "delivered": "telegram", "filename": fname}
         return Response(
-            content=json.dumps(dump, indent=2, ensure_ascii=False),
+            content=json_text,
             media_type="application/json; charset=utf-8",
             headers={"Content-Disposition": "attachment; filename=aut_spacehub_full_backup.json"},
         )
