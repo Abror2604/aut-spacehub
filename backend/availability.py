@@ -110,16 +110,16 @@ def get_room_blocking_events(conn, room_id: str, target_date: str) -> List[Dict]
     ).fetchall():
         seats = int(r["expected_attendees"] or 1)
         is_excl = bool(r["is_exclusive"])
-        if bool(r["show_name"]):
-            uname = (r["username"] or "").strip()
-            occupant_label = f"@{uname}" if uname else (r["full_name"] or "AUT Student")
-        else:
-            occupant_label = "AUT Student"
+        uname = (r["username"] or "").strip().lstrip("@")
+        full_name = (r["full_name"] or "").strip() or "AUT Student"
+        occupant_label = f"{full_name} (@{uname})" if uname else full_name
         blocks.append({
             "source": r["reservation_type"],
             "title": r["purpose"] or ("Club Reservation" if r["reservation_type"] == "club_event" else "Study Booking"),
             "subtitle": f"{occupant_label} · {seats} seat{'s' if seats != 1 else ''} ({r['status']})",
             "occupant_label": occupant_label,
+            "occupant_name": full_name,
+            "occupant_username": uname,
             "status": r["status"],
             "start": r["start_time"],
             "end": r["end_time"],
