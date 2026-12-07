@@ -402,6 +402,7 @@ def init_db(db_path: str = None, seed: bool = True):
         "ALTER TABLE users ADD COLUMN photo_url TEXT DEFAULT ''",
         "ALTER TABLE users ADD COLUMN last_active_at TEXT DEFAULT ''",
         "ALTER TABLE study_sessions ADD COLUMN created_by_user_id INTEGER REFERENCES users(id)",
+        "ALTER TABLE room_reservations ADD COLUMN expiry_reminder_sent INTEGER NOT NULL DEFAULT 0",
     ):
         try:
             conn.execute(alter_sql)
@@ -417,7 +418,7 @@ def init_db(db_path: str = None, seed: bool = True):
                 conn.execute(pg_sql)
             except Exception:
                 pass
-    for k, v in (("max_group_seats", "6"), ("check_in_grace_minutes", "15")):
+    for k, v in (("max_group_seats", "6"), ("check_in_grace_minutes", "15"), ("max_booking_hours", "2"), ("weekend_open_time", "08:00"), ("weekend_close_time", "21:00")):
         try:
             conn.execute("INSERT OR IGNORE INTO platform_settings (key, value) VALUES (?, ?)", (k, v))
         except Exception:
