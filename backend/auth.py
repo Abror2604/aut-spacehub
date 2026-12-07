@@ -78,6 +78,21 @@ def resolve_user_from_db(conn, telegram_id: str, full_name: str = "AUT Student",
         )
         row = conn.execute("SELECT * FROM users WHERE id = ?", (row["id"],)).fetchone()
 
+    # Check if user's Telegram @username is on the Admin-approved Club Leaders whitelist
+    clean_uname = (row["username"] or "").strip().lstrip("@").lower()
+    is_whitelisted_leader = False
+    if clean_uname:
+        wl_row = conn.execute(
+            "SELECT id FROM club_leader_whitelist WHERE LOWER(username) = ?",
+            (clean_uname,),
+        ).fetchone()
+        if wl_row:
+            is_whitelisted_leader = True
+            conn.execute(
+                "INSERT OR IGNORE INTO user_roles (user_id, role, granted_at) VALUES (?, 'club_leader', ?)",
+                (row["id"], ts),
+            )
+
     roles = [
         r["role"]
         for r in conn.execute("SELECT role FROM user_roles WHERE user_id = ?", (row["id"],)).fetchall()
@@ -91,6 +106,11 @@ def resolve_user_from_db(conn, telegram_id: str, full_name: str = "AUT Student",
             (row["id"],),
         ).fetchall()
     ]
+    is_approved_leader = (
+        is_whitelisted_leader
+        or ("admin" in roles)
+        or ("club_leader" in roles and len(approved_clubs) > 0)
+    )
     return {
         "id": row["id"],
         "telegram_id": row["telegram_id"],
@@ -100,7 +120,8 @@ def resolve_user_from_db(conn, telegram_id: str, full_name: str = "AUT Student",
         "show_name_in_occupancy": bool(row["show_name_in_occupancy"]) if "show_name_in_occupancy" in row.keys() else False,
         "roles": roles,
         "is_admin": "admin" in roles,
-        "is_approved_club_leader": ("club_leader" in roles and len(approved_clubs) > 0),
+        "is_whitelisted_club_leader": is_whitelisted_leader,
+        "is_approved_club_leader": is_approved_leader,
         "approved_clubs": approved_clubs,
     }
 
