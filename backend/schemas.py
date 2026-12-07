@@ -113,3 +113,13 @@ class AdminSettingsUpdate(BaseModel):
 
 class UserPrivacyUpdate(BaseModel):
     show_name_in_occupancy: bool
+
+
+class ClubLeaderSelfCreateClub(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    category: str = Field(default="Student Club", max_length=60)
+    description: str = Field(default="", max_length=400)
+
+
+class AdminWhitelistAdd(BaseModel):
+    username: str = Field(min_length=2, max_length=64)
