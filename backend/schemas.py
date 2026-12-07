@@ -109,6 +109,9 @@ class AdminRoomCapacityUpdate(BaseModel):
 class AdminSettingsUpdate(BaseModel):
     max_group_seats: Optional[int] = Field(default=None, ge=1, le=50)
     check_in_grace_minutes: Optional[int] = Field(default=None, ge=5, le=60)
+    max_booking_hours: Optional[int] = Field(default=None, ge=1, le=8)
+    weekend_open_time: Optional[str] = Field(default=None, pattern=r"^\d{2}:\d{2}$")
+    weekend_close_time: Optional[str] = Field(default=None, pattern=r"^\d{2}:\d{2}$")
 
 
 class UserPrivacyUpdate(BaseModel):
