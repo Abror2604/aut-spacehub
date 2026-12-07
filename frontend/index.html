@@ -404,13 +404,7 @@
             </div>
           ` : ''}
 
-          <div class="bg-white rounded-2xl border border-neutral-200 p-3.5 shadow-sm flex items-center justify-between gap-3">
-            <div class="min-w-0">
-              <div class="text-xs font-bold text-aut-ink">Show my name in room occupancy</div>
-              <div class="text-[10px] text-neutral-500 mt-0.5">${showNameOn ? 'Classmates can see your Telegram name/username when you book a seat.' : 'Hidden by default — classmates only see "AUT Student" and seat counts.'}</div>
-            </div>
-            <button type="button" id="privacyToggleBtn" class="shrink-0 px-3 py-1.5 rounded-full text-[11px] font-bold border ${showNameOn ? 'bg-aut-maroon text-white border-aut-maroon' : 'bg-neutral-100 text-neutral-700 border-neutral-300'}">${showNameOn ? 'ON' : 'OFF'}</button>
-          </div>
+
 
           ${appState.me.is_approved_club_leader ? `
             <div class="bg-aut-maroonLight border border-aut-maroonBorder rounded-2xl p-3.5 flex items-center justify-between gap-3">
@@ -714,6 +708,35 @@
       `;
     }
 
+    function openTgChat(username) {
+      const clean = String(username || '').replace(/^@+/, '').trim();
+      if (!clean) return;
+      const url = 'https://t.me/' + encodeURIComponent(clean);
+      if (tg && typeof tg.openTelegramLink === 'function') {
+        tg.openTelegramLink(url);
+      } else {
+        window.open(url, '_blank', 'noopener');
+      }
+    }
+
+    function renderOccupantRow(ev) {
+      const name = esc(ev.occupant_name || ev.occupant_label || ev.title || 'AUT Student');
+      const uname = String(ev.occupant_username || '').replace(/^@+/, '').trim();
+      const seatTxt = Number(ev.seats) > 1
+        ? `<span class="text-aut-maroon font-bold">(${ev.seats} seats)</span>`
+        : '(1 seat)';
+      const contactBtn = uname
+        ? `<button type="button" onclick="openTgChat('${esc(uname)}')" class="ml-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-sky-800 hover:bg-sky-100 text-[10px] font-bold">@${esc(uname)} &middot; Message</button>`
+        : `<span class="ml-1 text-[10px] text-neutral-400">(no @username)</span>`;
+      return `
+        <li class="text-neutral-800 leading-relaxed">
+          <strong>${name}</strong> ${seatTxt}
+          &middot; <span class="font-mono text-[11px] text-neutral-600">${esc(ev.start)}–${esc(ev.end)}</span>
+          ${contactBtn}
+        </li>
+      `;
+    }
+
     function openSlotOccupancyModal(roomId, startStr, endStr) {
       const r = appState.rooms.find(x => x.room_id === roomId);
       if (!r) return;
@@ -741,13 +764,7 @@
             <h3 class="text-[11px] font-extrabold uppercase text-neutral-500 mb-1.5">Current Reservations</h3>
             ${activeRes.length === 0 ? '<p class="text-neutral-500">No reservations in this slot yet.</p>' : `
               <ol class="space-y-1.5 list-decimal pl-4">
-                ${activeRes.map(ev => `
-                  <li class="text-neutral-800">
-                    <strong>${esc(ev.occupant_label || ev.title)}</strong>
-                    ${Number(ev.seats) > 1 ? `<span class="text-aut-maroon font-bold">(${ev.seats} seats)</span>` : '(1 seat)'}
-                    &middot; <span class="font-mono text-[11px] text-neutral-600">${esc(ev.start)}–${esc(ev.end)}</span>
-                  </li>
-                `).join('')}
+                ${activeRes.map(renderOccupantRow).join('')}
               </ol>
             `}
           </div>
@@ -786,13 +803,7 @@
             <h3 class="text-[11px] font-extrabold uppercase text-aut-maroon mb-1.5">Current Seat Reservations (${seatBookings.length})</h3>
             ${seatBookings.length === 0 ? '<p class="text-neutral-500">No student seat reservations on this date yet.</p>' : `
               <ol class="space-y-1.5 list-decimal pl-4">
-                ${seatBookings.map(ev => `
-                  <li class="text-neutral-800">
-                    <strong>${esc(ev.occupant_label || ev.title)}</strong>
-                    ${Number(ev.seats) > 1 ? `<span class="text-aut-maroon font-bold">(${ev.seats} seats)</span>` : '(1 seat)'}
-                    &middot; <span class="font-mono text-neutral-600">${esc(ev.start)}–${esc(ev.end)}</span>
-                  </li>
-                `).join('')}
+                ${seatBookings.map(renderOccupantRow).join('')}
               </ol>
             `}
           </div>
