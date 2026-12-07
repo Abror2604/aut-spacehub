@@ -415,6 +415,17 @@ def init_db(db_path: str = None, seed: bool = True):
             pass
     if seed:
         seed_campus_data(conn)
+    # Idempotent schedule correction for existing live databases (Friday 08:00 COM 263 -> Room 301, Dr. Nilufar Khakimova)
+    try:
+        conn.execute(
+            """UPDATE classroom_schedules
+               SET room_id = '301', instructor = 'Dr. Nilufar Khakimova'
+               WHERE room_id = '201' AND day_of_week = 'Friday'
+                 AND start_time = '08:00' AND course_name = 'COM 263 (Int. Trade)'"""
+        )
+        conn.commit()
+    except Exception:
+        pass
     # Ensure every room has a unique QR check-in token
     import secrets
     missing_qr = conn.execute("SELECT id FROM rooms WHERE qr_token IS NULL OR qr_token = ''").fetchall()
@@ -570,7 +581,7 @@ def seed_campus_data(conn: sqlite3.Connection):
             ("503", "Thursday", "15:00", "17:50", "SER 334 (SE 2024)", "Dr. Mohammed Uveze"),
             ("601", "Thursday", "08:00", "10:50", "ECN 211 (Int. Trade)", "Dr. Khamidulla"),
             # Friday
-            ("201", "Friday", "08:00", "10:50", "COM 263 (Int. Trade)", "Kubanych Takirbashev"),
+            ("301", "Friday", "08:00", "10:50", "COM 263 (Int. Trade)", "Dr. Nilufar Khakimova"),
             ("202", "Friday", "08:00", "10:50", "TGM 310 (Int. Trade)", "Dr. Aisena"),
             ("302", "Friday", "10:00", "10:50", "AIL 101 (Ind. Eng)", "Dilafruz Ikramova"),
             ("304", "Friday", "08:00", "10:50", "AEC 101 (SE 2025)", "Max Olson"),
