@@ -113,6 +113,28 @@ def _send_telegram_message_async(chat_id: int, text: str, include_open_btn: bool
     threading.Thread(target=_tg_api_call, args=("sendMessage", payload), daemon=True).start()
 
 
+def _send_extension_reminder_async(chat_id: int, res_id: int, room_name: str, end_time: str, max_hours: int):
+    token = _live_bot_token()
+    if not token or not chat_id:
+        return
+    payload = {
+        "chat_id": int(chat_id),
+        "text": (
+            f"⏰ <b>15-Minute Reminder</b>\n\n"
+            f"Your booking in <b>{room_name}</b> ends at <b>{end_time}</b>.\n"
+            f"Tap below to extend for up to <b>+{max_hours}h</b> (if seats are free), "
+            f"otherwise your seat will automatically become free at {end_time}."
+        ),
+        "parse_mode": "HTML",
+        "reply_markup": {
+            "inline_keyboard": [
+                [{"text": f"🔄 Extend Booking (+{max_hours}h)", "callback_data": f"ext_{res_id}"}]
+            ]
+        },
+    }
+    threading.Thread(target=_tg_api_call, args=("sendMessage", payload), daemon=True).start()
+
+
 def _register_telegram_webhook():
     token = _live_bot_token()
     app_url = _live_app_url()
@@ -236,14 +258,45 @@ def sweep_expired_reservations(conn, now_iso_override: Optional[str] = None) -> 
                     f"Your booking {row['booking_code']} in {row['room_name']} ({row['reservation_date']} {row['start_time']}–{row['end_time']}) was released because check-in was missed.",
                 )
 
-        # Transition finished checked-in bookings to 'completed'
+        # Transition ALL finished active bookings to 'completed' so seats immediately show as Free
         conn.execute(
             """UPDATE room_reservations
                SET status = 'completed', updated_at = ?
-               WHERE status = 'checked_in'
+               WHERE status IN ('confirmed', 'checked_in')
                  AND (reservation_date < ? OR (reservation_date = ? AND end_time <= ?))""",
             (now_iso, today_str, today_str, now_hhmm),
         )
+
+        # Send 15-minute expiry reminder with 1-tap Extend button in Telegram
+        max_hrs = int(_get_setting(conn, "max_booking_hours", "2"))
+        now_m = to_mins(now_hhmm)
+        expiring_rows = conn.execute(
+            """SELECT rr.id, rr.user_id, rr.end_time, r.name AS room_name, u.telegram_id
+               FROM room_reservations rr
+               JOIN rooms r ON r.id = rr.room_id
+               JOIN users u ON u.id = rr.user_id
+               WHERE rr.reservation_date = ?
+                 AND rr.status IN ('confirmed', 'checked_in')
+                 AND COALESCE(rr.expiry_reminder_sent, 0) = 0""",
+            (today_str,),
+        ).fetchall()
+        reminders_to_send = []
+        for er in expiring_rows:
+            rem_mins = to_mins(er["end_time"]) - now_m
+            if 0 < rem_mins <= 15:
+                conn.execute("UPDATE room_reservations SET expiry_reminder_sent = 1 WHERE id = ?", (er["id"],))
+                _queue_notification(
+                    conn,
+                    er["user_id"],
+                    f"res_exp15_{er['id']}_{er['end_time']}",
+                    "booking_expiring_soon",
+                    "Booking Ending in 15 Minutes",
+                    f"Your booking in {er['room_name']} ends at {er['end_time']}. Extend now or your seat will auto-release.",
+                )
+                if er["telegram_id"] and str(er["telegram_id"]).isdigit():
+                    reminders_to_send.append((int(er["telegram_id"]), er["id"], er["room_name"], er["end_time"], max_hrs))
+    for chat_id_r, rid_r, rname_r, et_r, mh_r in reminders_to_send:
+        _send_extension_reminder_async(chat_id_r, rid_r, rname_r, et_r, mh_r)
     return expired_count
 
 
@@ -402,6 +455,9 @@ def get_me(user: Dict = Depends(get_current_user)):
             "timezone": TIMEZONE_NAME,
             "notifications": notifs,
             "max_group_seats": int(_get_setting(conn, "max_group_seats", "6")),
+            "max_booking_hours": int(_get_setting(conn, "max_booking_hours", "2")),
+            "weekend_open_time": _get_setting(conn, "weekend_open_time", "08:00"),
+            "weekend_close_time": _get_setting(conn, "weekend_close_time", "21:00"),
             "check_in_grace_minutes": int(_get_setting(conn, "check_in_grace_minutes", "15")),
             "sessions": [dict(s) for s in conn.execute("SELECT s.*, r.name AS room_name FROM study_sessions s JOIN rooms r ON s.room_id=r.id WHERE s.status='active' ORDER BY s.session_date, s.start_time").fetchall()],
         }
@@ -539,6 +595,12 @@ def create_student_reservation(payload: StudentReservationCreate, user: Dict = D
                     status_code=403,
                     detail=f"Room {r['name']} is designated as '{r['access_mode']}' and cannot be reserved for ordinary student study.",
                 )
+            max_hours = int(_get_setting(conn, "max_booking_hours", "2"))
+            if dur > max_hours * 60:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Bookings are limited to {max_hours} hours at a time. You will get a 15-minute reminder to extend if seats remain free.",
+                )
             max_group = int(_get_setting(conn, "max_group_seats", "6"))
             if payload.expected_attendees > max_group:
                 raise HTTPException(
@@ -623,6 +685,73 @@ def create_student_reservation(payload: StudentReservationCreate, user: Dict = D
                 "check_in_deadline": deadline_iso,
                 "status": "confirmed",
             }
+    finally:
+        conn.close()
+
+
+def _extend_reservation_in_db(conn, res_id: int, user_id: int) -> Dict:
+    from .availability import get_effective_hours, check_capacity_available, to_hhmm
+    with transaction(conn):
+        rr = conn.execute(
+            """SELECT rr.*, r.name AS room_name, r.capacity AS room_capacity, r.is_active AS room_active,
+                      p.access_mode, p.open_time, p.close_time, p.buffer_minutes
+               FROM room_reservations rr
+               JOIN rooms r ON r.id = rr.room_id
+               JOIN room_permissions p ON p.room_id = rr.room_id
+               WHERE rr.id = ? AND rr.user_id = ?""",
+            (res_id, user_id),
+        ).fetchone()
+        if not rr:
+            return {"ok": False, "status_code": 404, "message": "Booking not found."}
+        if rr["status"] not in ("confirmed", "checked_in"):
+            return {"ok": False, "status_code": 400, "message": f"Cannot extend booking with status '{rr['status']}'."}
+        max_hours = int(_get_setting(conn, "max_booking_hours", "2"))
+        _, close_min = get_effective_hours(conn, rr, rr["reservation_date"])
+        cur_end = to_mins(rr["end_time"])
+        if cur_end >= close_min:
+            return {"ok": False, "status_code": 409, "message": f"{rr['room_name']} closes at {to_hhmm(close_min)} — cannot extend further."}
+        chosen_end = None
+        for add_m in (max_hours * 60, 60, 30):
+            cand = min(cur_end + add_m, close_min)
+            if cand <= cur_end:
+                continue
+            ok, reason, _ = check_capacity_available(
+                conn,
+                {"id": rr["room_id"], "name": rr["room_name"], "capacity": rr["room_capacity"], "is_active": rr["room_active"]},
+                rr,
+                rr["reservation_date"],
+                rr["end_time"],
+                to_hhmm(cand),
+                requested_seats=int(rr["expected_attendees"] or 1),
+                is_exclusive=bool(rr["is_exclusive"]),
+            )
+            if ok:
+                chosen_end = to_hhmm(cand)
+                break
+        if not chosen_end:
+            return {"ok": False, "status_code": 409, "message": f"Cannot extend — {rr['room_name']} has a class or is full after {rr['end_time']}."}
+        ts = now_tashkent_iso()
+        conn.execute(
+            "UPDATE room_reservations SET end_time = ?, expiry_reminder_sent = 0, updated_at = ? WHERE id = ?",
+            (chosen_end, ts, res_id),
+        )
+        return {
+            "ok": True,
+            "status_code": 200,
+            "reservation_id": res_id,
+            "new_end_time": chosen_end,
+            "message": f"✅ Extended! Your booking in {rr['room_name']} is now active until {chosen_end}.",
+        }
+
+
+@app.post("/api/reservations/{reservation_id}/extend")
+def extend_student_reservation(reservation_id: int, user: Dict = Depends(get_current_user)):
+    conn = get_connection()
+    try:
+        res = _extend_reservation_in_db(conn, reservation_id, user["id"])
+        if not res["ok"]:
+            raise HTTPException(status_code=res["status_code"], detail=res["message"])
+        return res
     finally:
         conn.close()
 
@@ -1409,6 +1538,9 @@ def admin_overview(user: Dict = Depends(get_current_user)):
             "audit_log": audit,
             "club_auto_approve": _get_setting(conn, "club_auto_approve", "false") == "true",
             "max_group_seats": int(_get_setting(conn, "max_group_seats", "6")),
+            "max_booking_hours": int(_get_setting(conn, "max_booking_hours", "2")),
+            "weekend_open_time": _get_setting(conn, "weekend_open_time", "08:00"),
+            "weekend_close_time": _get_setting(conn, "weekend_close_time", "21:00"),
             "check_in_grace_minutes": int(_get_setting(conn, "check_in_grace_minutes", "15")),
             "sessions": [
                 dict(s)
@@ -1505,6 +1637,21 @@ def admin_update_settings(payload: AdminSettingsUpdate, user: Dict = Depends(get
                 conn.execute("UPDATE platform_settings SET value = ? WHERE key = 'check_in_grace_minutes'", (str(payload.check_in_grace_minutes),))
                 _log_admin(conn, user["id"], "update_setting", "platform_settings", "check_in_grace_minutes", str(payload.check_in_grace_minutes))
                 updated["check_in_grace_minutes"] = payload.check_in_grace_minutes
+            if payload.max_booking_hours is not None:
+                conn.execute("INSERT OR IGNORE INTO platform_settings (key, value) VALUES ('max_booking_hours', ?)", (str(payload.max_booking_hours),))
+                conn.execute("UPDATE platform_settings SET value = ? WHERE key = 'max_booking_hours'", (str(payload.max_booking_hours),))
+                _log_admin(conn, user["id"], "update_setting", "platform_settings", "max_booking_hours", str(payload.max_booking_hours))
+                updated["max_booking_hours"] = payload.max_booking_hours
+            if payload.weekend_open_time is not None:
+                conn.execute("INSERT OR IGNORE INTO platform_settings (key, value) VALUES ('weekend_open_time', ?)", (payload.weekend_open_time,))
+                conn.execute("UPDATE platform_settings SET value = ? WHERE key = 'weekend_open_time'", (payload.weekend_open_time,))
+                _log_admin(conn, user["id"], "update_setting", "platform_settings", "weekend_open_time", payload.weekend_open_time)
+                updated["weekend_open_time"] = payload.weekend_open_time
+            if payload.weekend_close_time is not None:
+                conn.execute("INSERT OR IGNORE INTO platform_settings (key, value) VALUES ('weekend_close_time', ?)", (payload.weekend_close_time,))
+                conn.execute("UPDATE platform_settings SET value = ? WHERE key = 'weekend_close_time'", (payload.weekend_close_time,))
+                _log_admin(conn, user["id"], "update_setting", "platform_settings", "weekend_close_time", payload.weekend_close_time)
+                updated["weekend_close_time"] = payload.weekend_close_time
             return {"updated": updated}
     finally:
         conn.close()
@@ -2016,6 +2163,34 @@ async def telegram_webhook(request: Request):
     try:
         update = await request.json()
     except Exception:
+        return {"ok": True}
+
+    cb = update.get("callback_query")
+    if cb:
+        cb_id = cb.get("id")
+        cb_data = (cb.get("data") or "").strip()
+        cb_from = cb.get("from") or {}
+        cb_msg = cb.get("message") or {}
+        cb_chat_id = (cb_msg.get("chat") or {}).get("id")
+        cb_tg_id = cb_from.get("id")
+        if cb_data.startswith("ext_") and cb_tg_id:
+            try:
+                res_id = int(cb_data[4:])
+            except ValueError:
+                res_id = 0
+            if res_id > 0:
+                conn_cb = get_connection()
+                try:
+                    from .auth import resolve_user_from_db
+                    fn = f"{cb_from.get('first_name', '')} {cb_from.get('last_name', '')}".strip() or "AUT Student"
+                    u = resolve_user_from_db(conn_cb, str(cb_tg_id), fn, cb_from.get("username", ""))
+                    out = _extend_reservation_in_db(conn_cb, res_id, u["id"])
+                    if cb_id:
+                        _tg_api_call("answerCallbackQuery", {"callback_query_id": cb_id, "text": out["message"][:180], "show_alert": not out["ok"]})
+                    if cb_chat_id:
+                        _send_telegram_message_async(cb_chat_id, out["message"], include_open_btn=True)
+                finally:
+                    conn_cb.close()
         return {"ok": True}
 
     msg = update.get("message") or update.get("edited_message")
