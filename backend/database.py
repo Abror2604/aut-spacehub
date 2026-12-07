@@ -9,6 +9,7 @@ SERIAL_ID_TABLES = {
     "users",
     "clubs",
     "club_leaders",
+    "club_leader_whitelist",
     "classroom_schedules",
     "schedule_exceptions",
     "room_reservations",
@@ -234,6 +235,13 @@ CREATE TABLE IF NOT EXISTS club_leaders (
     UNIQUE(user_id, club_id)
 );
 
+CREATE TABLE IF NOT EXISTS club_leader_whitelist (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE,
+    added_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS rooms (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -393,6 +401,7 @@ def init_db(db_path: str = None, seed: bool = True):
         "ALTER TABLE users ADD COLUMN is_premium INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE users ADD COLUMN photo_url TEXT DEFAULT ''",
         "ALTER TABLE users ADD COLUMN last_active_at TEXT DEFAULT ''",
+        "ALTER TABLE study_sessions ADD COLUMN created_by_user_id INTEGER REFERENCES users(id)",
     ):
         try:
             conn.execute(alter_sql)
@@ -415,6 +424,28 @@ def init_db(db_path: str = None, seed: bool = True):
             pass
     if seed:
         seed_campus_data(conn)
+    # Pre-approved AUT Club Leader Telegram usernames (case-insensitive, stored lowercase without @)
+    initial_club_leaders = [
+        "ganiyev_ab", "asiilbegimm", "abroratabaev", "uzblaw077", "ikramoffm",
+        "iskandar_husainov", "bill_edon", "d1sstr0yss", "bmadat", "firdazzz",
+        "generationkill00", "reiiiichhh", "zakkkak", "tshvaz", "dilshodbek_qodirovich",
+    ]
+    ts_wl = now_tashkent_iso()
+    for uname in initial_club_leaders:
+        try:
+            conn.execute(
+                "INSERT OR IGNORE INTO club_leader_whitelist (username, created_at) VALUES (?, ?)",
+                (uname.lower(), ts_wl),
+            )
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+    try:
+        conn.commit()
+    except Exception:
+        pass
     # Idempotent schedule correction for existing live databases (Friday 08:00 COM 263 -> Room 301, Dr. Nilufar Khakimova)
     try:
         conn.execute(
