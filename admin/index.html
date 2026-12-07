@@ -204,10 +204,13 @@
       e.preventDefault();
       try {
         const mg = Number.parseInt(document.getElementById('setMaxGroup').value, 10);
+        const mh = Number.parseInt(document.getElementById('setMaxHours').value, 10);
         const cg = Number.parseInt(document.getElementById('setGrace').value, 10);
+        const wo = document.getElementById('setWkOpen').value.trim();
+        const wc = document.getElementById('setWkClose').value.trim();
         await api('/api/admin/settings', {
           method: 'PATCH',
-          body: JSON.stringify({ max_group_seats: mg, check_in_grace_minutes: cg })
+          body: JSON.stringify({ max_group_seats: mg, max_booking_hours: mh, check_in_grace_minutes: cg, weekend_open_time: wo, weekend_close_time: wc })
         });
         alert('Settings updated!');
         await loadAll();
@@ -499,8 +502,11 @@
       return `
         <div class="space-y-4">
           <form id="policyForm" class="bg-white rounded-2xl border border-neutral-200 p-4 flex flex-wrap items-end gap-3 text-xs">
-            <div><label class="block text-[10px] font-bold uppercase text-neutral-500 mb-1">Max Group Booking Seats</label><input id="setMaxGroup" type="number" min="1" max="50" value="${data.max_group_seats || 6}" class="w-36 px-3 py-1.5 border border-neutral-300 rounded-lg" /></div>
-            <div><label class="block text-[10px] font-bold uppercase text-neutral-500 mb-1">Check-In Grace Period (min)</label><input id="setGrace" type="number" min="5" max="60" value="${data.check_in_grace_minutes || 15}" class="w-40 px-3 py-1.5 border border-neutral-300 rounded-lg" /></div>
+            <div><label class="block text-[10px] font-bold uppercase text-neutral-500 mb-1">Max Group Seats</label><input id="setMaxGroup" type="number" min="1" max="50" value="${data.max_group_seats || 6}" class="w-28 px-3 py-1.5 border border-neutral-300 rounded-lg" /></div>
+            <div><label class="block text-[10px] font-bold uppercase text-neutral-500 mb-1">Max Booking (hrs)</label><input id="setMaxHours" type="number" min="1" max="8" value="${data.max_booking_hours || 2}" class="w-28 px-3 py-1.5 border border-neutral-300 rounded-lg" /></div>
+            <div><label class="block text-[10px] font-bold uppercase text-neutral-500 mb-1">Check-In Grace (min)</label><input id="setGrace" type="number" min="5" max="60" value="${data.check_in_grace_minutes || 15}" class="w-28 px-3 py-1.5 border border-neutral-300 rounded-lg" /></div>
+            <div><label class="block text-[10px] font-bold uppercase text-neutral-500 mb-1">Sat/Sun Open</label><input id="setWkOpen" type="text" value="${esc(data.weekend_open_time || '08:00')}" placeholder="08:00" class="w-24 px-3 py-1.5 border border-neutral-300 rounded-lg font-mono" /></div>
+            <div><label class="block text-[10px] font-bold uppercase text-neutral-500 mb-1">Sat/Sun Close</label><input id="setWkClose" type="text" value="${esc(data.weekend_close_time || '21:00')}" placeholder="21:00" class="w-24 px-3 py-1.5 border border-neutral-300 rounded-lg font-mono" /></div>
             <button type="submit" class="px-4 py-1.5 rounded-lg bg-[#80003C] text-white font-bold">Save Policy</button>
           </form>
 
