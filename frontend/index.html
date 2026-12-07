@@ -406,6 +406,14 @@
 
 
 
+          <div class="bg-white rounded-2xl border border-neutral-200 p-3.5 shadow-sm flex items-center justify-between gap-3">
+            <div class="min-w-0">
+              <div class="text-xs font-bold text-aut-ink">Need help or found a room issue?</div>
+              <div class="text-[10px] text-neutral-500 mt-0.5">Message the AUT SpaceHub admin directly on Telegram (@tinted_white).</div>
+            </div>
+            <button type="button" onclick="openTgChat('tinted_white')" class="shrink-0 px-3 py-1.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-white text-[11px] font-bold">Contact Admin</button>
+          </div>
+
           ${appState.me.is_approved_club_leader ? `
             <div class="bg-aut-maroonLight border border-aut-maroonBorder rounded-2xl p-3.5 flex items-center justify-between gap-3">
               <div>
@@ -1016,19 +1024,39 @@
     }
 
     function renderClubPortal() {
-      const dash = appState.clubDashboard || { clubs: [], events: [] };
+      const dash = appState.clubDashboard || { clubs: [], events: [], sessions: [] };
       const club = dash.clubs[0];
+      const mySessions = dash.sessions || [];
       return `
         <div class="space-y-4">
           <div class="bg-aut-ink text-white rounded-2xl p-4 space-y-3">
-            <div>
-              <span class="text-[10px] font-bold uppercase text-amber-300">Approved Club Portal</span>
-              <h1 class="text-lg font-extrabold mt-0.5">${esc(club ? club.name : 'AUT Club')}</h1>
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <span class="text-[10px] font-bold uppercase text-amber-300">Approved Club Leader Portal</span>
+                <h1 class="text-lg font-extrabold mt-0.5">${esc(club ? club.name : 'Set Up Your Club')}</h1>
+                ${club ? `<div class="text-[11px] text-neutral-300">${esc(club.category || 'Student Club')}</div>` : '<div class="text-[11px] text-neutral-300">Register your club name first to post club events and study sessions.</div>'}
+              </div>
+              <button type="button" id="openRegClubBtn" class="shrink-0 px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-[10px] font-bold">${club ? '+ Add Club' : 'Register Club'}</button>
             </div>
-            <button type="button" id="openClubEvBtn" class="w-full py-2.5 rounded-xl bg-aut-maroon text-white text-xs font-bold">+ Create New Club Event</button>
+            ${club ? `
+              <div class="grid grid-cols-2 gap-2">
+                <button type="button" id="openClubEvBtn" class="py-2.5 px-2 rounded-xl bg-aut-maroon text-white text-xs font-bold">+ Club Event</button>
+                <button type="button" id="openClubSessBtn" class="py-2.5 px-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold">+ Study Session</button>
+              </div>
+            ` : `
+              <form id="inlineRegClubForm" class="space-y-2 pt-1">
+                <input id="rcName" type="text" required placeholder="Your Club Name (e.g., AUT Debate Club)" class="w-full px-3 py-2 rounded-xl text-xs text-neutral-900 bg-white" />
+                <div class="flex gap-2">
+                  <input id="rcCat" type="text" placeholder="Category (e.g., Academic, Sports, Tech)" class="flex-1 px-3 py-2 rounded-xl text-xs text-neutral-900 bg-white" />
+                  <button type="submit" class="px-4 py-2 rounded-xl bg-aut-maroon text-white text-xs font-bold shrink-0">Save Club</button>
+                </div>
+              </form>
+            `}
           </div>
+
           <div class="space-y-2.5">
-            ${dash.events.length === 0 ? '<div class="bg-white rounded-2xl border border-neutral-200 p-6 text-center text-xs text-neutral-500">No club events yet. Tap Create New Club Event above.</div>' : dash.events.map(ev => `
+            <div class="text-[11px] font-extrabold uppercase text-neutral-500 px-1">My Club Events (${dash.events.length})</div>
+            ${dash.events.length === 0 ? '<div class="bg-white rounded-2xl border border-neutral-200 p-5 text-center text-xs text-neutral-500">No club events yet.</div>' : dash.events.map(ev => `
               <article class="bg-white rounded-2xl border border-neutral-200 p-4 shadow-sm space-y-2">
                 <div class="flex justify-between text-[10px] font-bold">
                   <span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">${esc(ev.status.replace('_', ' ').toUpperCase())}</span>
@@ -1043,8 +1071,107 @@
               </article>
             `).join('')}
           </div>
+
+          <div class="space-y-2.5">
+            <div class="text-[11px] font-extrabold uppercase text-neutral-500 px-1">My Study Sessions (${mySessions.length})</div>
+            ${mySessions.length === 0 ? '<div class="bg-white rounded-2xl border border-neutral-200 p-5 text-center text-xs text-neutral-500">No study sessions created yet.</div>' : mySessions.map(s => `
+              <article class="bg-white rounded-2xl border border-neutral-200 p-3.5 shadow-sm flex items-start justify-between gap-2">
+                <div class="text-xs">
+                  <div class="font-extrabold text-sm text-aut-ink">${esc(s.title)}</div>
+                  <div class="text-neutral-600 mt-0.5">${esc(s.room_name)} &middot; ${esc(s.session_date)} ${esc(s.start_time)}–${esc(s.end_time)} &middot; Cap ${s.max_capacity}</div>
+                </div>
+                <button type="button" data-del-club-sess="${s.id}" class="shrink-0 px-2.5 py-1 rounded-lg border border-red-300 bg-red-50 text-red-700 text-[10px] font-bold">Delete</button>
+              </article>
+            `).join('')}
+          </div>
         </div>
       `;
+    }
+
+    function openRegisterClubModal() {
+      openModal(`
+        <form id="regClubModalForm" class="p-5 space-y-3 text-xs">
+          <div class="flex justify-between items-center"><h2 class="text-base font-extrabold">Register / Add Your Club</h2><button type="button" onclick="closeModal()"><i data-lucide="x" class="w-5 h-5"></i></button></div>
+          <div id="rcErr" class="hidden p-2.5 rounded-xl bg-red-50 border border-red-300 text-red-900 font-semibold"></div>
+          <input id="rcmName" type="text" required placeholder="Club Name (e.g., AUT Law Society)" class="w-full px-3 py-2 border border-neutral-300 rounded-xl" />
+          <input id="rcmCat" type="text" placeholder="Category (e.g., Academic, Debate, Tech)" class="w-full px-3 py-2 border border-neutral-300 rounded-xl" />
+          <input id="rcmDesc" type="text" placeholder="Short description (optional)" class="w-full px-3 py-2 border border-neutral-300 rounded-xl" />
+          <button type="submit" class="w-full py-2.5 rounded-xl bg-aut-maroon text-white font-bold">Save Club</button>
+        </form>
+      `);
+      document.getElementById('regClubModalForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const err = document.getElementById('rcErr');
+        try {
+          await api('/api/club/register-club', {
+            method: 'POST',
+            body: JSON.stringify({
+              name: document.getElementById('rcmName').value.trim(),
+              category: document.getElementById('rcmCat').value.trim() || 'Student Club',
+              description: document.getElementById('rcmDesc').value.trim()
+            })
+          });
+          closeModal();
+          toast('Club saved!');
+          await refreshAll();
+        } catch (ex) {
+          err.textContent = ex.message;
+          err.classList.remove('hidden');
+        }
+      });
+    }
+
+    function openCreateClubSessionModal() {
+      const bookable = (appState.rooms || []).filter(r => r.status !== 'unavailable');
+      openModal(`
+        <form id="csForm" class="p-5 space-y-3 text-xs">
+          <div class="flex justify-between items-center"><h2 class="text-base font-extrabold">Create Study Session</h2><button type="button" onclick="closeModal()"><i data-lucide="x" class="w-5 h-5"></i></button></div>
+          <div id="csErr" class="hidden p-2.5 rounded-xl bg-red-50 border border-red-300 text-red-900 font-semibold"></div>
+          <input id="csTitle" type="text" required placeholder="Session Title (e.g., Debate Prep Session)" class="w-full px-3 py-2 border border-neutral-300 rounded-xl" />
+          <input id="csDesc" type="text" required placeholder="Short Description for Students" class="w-full px-3 py-2 border border-neutral-300 rounded-xl" />
+          <div class="grid grid-cols-2 gap-2">
+            <select id="csType" class="px-2.5 py-2 border border-neutral-300 rounded-xl bg-white">
+              <option value="quiet">Quiet Study</option>
+              <option value="collaboration">Collaboration (Min 3)</option>
+            </select>
+            <select id="csRoom" class="px-2.5 py-2 border border-neutral-300 rounded-xl bg-white">
+              ${bookable.map(r => `<option value="${esc(r.room_id)}">${esc(r.name)} (${r.capacity} seats)</option>`).join('')}
+            </select>
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <input id="csDate" type="date" value="${appState.selectedDate}" required class="px-2 py-2 border border-neutral-300 rounded-xl" />
+            <input id="csStart" type="time" value="15:00" required class="px-2 py-2 border border-neutral-300 rounded-xl" />
+            <input id="csEnd" type="time" value="17:00" required class="px-2 py-2 border border-neutral-300 rounded-xl" />
+          </div>
+          <input id="csCap" type="number" value="15" min="3" max="100" required placeholder="Max seats" class="w-full px-3 py-2 border border-neutral-300 rounded-xl" />
+          <button type="submit" class="w-full py-2.5 rounded-xl bg-aut-maroon text-white font-bold">Publish Session</button>
+        </form>
+      `);
+      document.getElementById('csForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const err = document.getElementById('csErr');
+        try {
+          await api('/api/club/sessions', {
+            method: 'POST',
+            body: JSON.stringify({
+              session_type: document.getElementById('csType').value,
+              title: document.getElementById('csTitle').value.trim(),
+              description: document.getElementById('csDesc').value.trim(),
+              room_id: document.getElementById('csRoom').value,
+              session_date: document.getElementById('csDate').value,
+              start_time: document.getElementById('csStart').value,
+              end_time: document.getElementById('csEnd').value,
+              max_capacity: Number.parseInt(document.getElementById('csCap').value, 10)
+            })
+          });
+          closeModal();
+          toast('Study session published!');
+          await refreshAll();
+        } catch (ex) {
+          err.textContent = ex.message;
+          err.classList.remove('hidden');
+        }
+      });
     }
 
     function openCreateClubModal() {
@@ -1213,6 +1340,33 @@
         } catch (ex) { toast(ex.message, 'error'); }
       }));
 
+      const regBtn = document.getElementById('openRegClubBtn');
+      if (regBtn) regBtn.addEventListener('click', openRegisterClubModal);
+      const inlineReg = document.getElementById('inlineRegClubForm');
+      if (inlineReg) inlineReg.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try {
+          await api('/api/club/register-club', {
+            method: 'POST',
+            body: JSON.stringify({
+              name: document.getElementById('rcName').value.trim(),
+              category: document.getElementById('rcCat').value.trim() || 'Student Club',
+              description: ''
+            })
+          });
+          toast('Club registered! You can now post events and sessions.');
+          await refreshAll();
+        } catch (ex) { toast(ex.message, 'error'); }
+      });
+      const csBtn = document.getElementById('openClubSessBtn');
+      if (csBtn) csBtn.addEventListener('click', openCreateClubSessionModal);
+      document.querySelectorAll('[data-del-club-sess]').forEach(b => b.addEventListener('click', async () => {
+        try {
+          await api(`/api/club/sessions/${b.dataset.delClubSess}`, { method: 'DELETE' });
+          toast('Session deleted.', 'info');
+          await refreshAll();
+        } catch (ex) { toast(ex.message, 'error'); }
+      }));
       const ceBtn = document.getElementById('openClubEvBtn');
       if (ceBtn) ceBtn.addEventListener('click', openCreateClubModal);
       document.querySelectorAll('[data-pub-ev]').forEach(b => b.addEventListener('click', async () => {
