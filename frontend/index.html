@@ -125,7 +125,7 @@
         reserve_room: 'Reserve Room', start: 'Start', end: 'End', purpose: 'Purpose',
         confirm_res: 'Confirm Reservation', room_reserved: 'Room Reserved!',
         share_study_group: '📤 Share with Study Group', done: 'Done', close: 'Close',
-        days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
+        days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
         full_days: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
       }
     };
@@ -434,7 +434,7 @@
       const diffToMon = dow === 0 ? -6 : 1 - dow;
       const mon = new Date(base.getTime() + diffToMon * 86400000);
       const labels = t('days');
-      const fullNames = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
+      const fullNames = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
       return labels.map((lbl, i) => {
         const dt = new Date(mon.getTime() + i * 86400000);
         const iso = dt.toISOString().slice(0, 10);
@@ -835,7 +835,12 @@
       if (!r) return;
       const firstWin = (r.free_windows || [])[0];
       const defStart = preStart || r.next_available_start || (firstWin ? firstWin.start : '10:00');
-      const defEnd = preEnd || (firstWin && defStart === firstWin.start ? firstWin.end.slice(0, 5) : '12:00');
+      const maxHrs = appState.maxBookingHours || 2;
+      const sH = Number.parseInt(defStart.slice(0, 2), 10) || 10;
+      const sM = Number.parseInt(defStart.slice(3, 5), 10) || 0;
+      const capEndH = Math.min(21, sH + maxHrs);
+      const cappedEnd = String(capEndH).padStart(2, '0') + ':' + String(capEndH === 21 ? 0 : sM).padStart(2, '0');
+      const defEnd = preEnd || cappedEnd;
       const maxSeats = Math.min(appState.maxGroupSeats || 6, r.capacity);
       const seatOpts = Array.from({ length: maxSeats }, (_, i) => i + 1)
         .map(n => `<option value="${n}">${n === 1 ? '1 seat (Individual Study)' : `${n} seats (Group Booking)`}</option>`)
@@ -1010,7 +1015,8 @@
                     </button>
                   ` : ''}
                   ${appState.bookingTab === 'upcoming' ? `
-                    <div class="grid grid-cols-2 gap-2">
+                    <div class="grid ${b.kind === 'room_reservation' ? 'grid-cols-3' : 'grid-cols-2'} gap-2">
+                      ${b.kind === 'room_reservation' ? `<button type="button" data-extend-bk="${b.id}" class="py-2 rounded-xl bg-sky-700 text-white text-xs font-bold">🔄 Extend</button>` : ''}
                       <button type="button" data-share-bk="${b.kind}:${b.id}" class="py-2 rounded-xl bg-aut-maroon text-white text-xs font-bold">${esc(t('share_group'))}</button>
                       <button type="button" data-cancel-bk="${b.kind}:${b.id}" class="py-2 rounded-xl border border-red-300 bg-red-50 text-red-800 text-xs font-bold">${esc(t('cancel'))}</button>
                     </div>
@@ -1328,6 +1334,13 @@
         try {
           const out = await api(`/api/reservations/${b.dataset.checkinBk}/check-in`, { method: 'POST' });
           toast(`Checked in to ${out.room_name || 'your room'}!`);
+          await refreshAll();
+        } catch (ex) { toast(ex.message, 'error'); }
+      }));
+      document.querySelectorAll('[data-extend-bk]').forEach(b => b.addEventListener('click', async () => {
+        try {
+          const out = await api(`/api/reservations/${b.dataset.extendBk}/extend`, { method: 'POST' });
+          toast(out.message || 'Booking extended!');
           await refreshAll();
         } catch (ex) { toast(ex.message, 'error'); }
       }));
