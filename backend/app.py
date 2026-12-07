@@ -36,6 +36,8 @@ from .schemas import (
     SessionJoinRequest,
     StudentReservationCreate,
     UserPrivacyUpdate,
+    ClubLeaderSelfCreateClub,
+    AdminWhitelistAdd,
 )
 
 app = FastAPI(title="AUT SpaceHub API", version="2.0.0")
@@ -962,29 +964,130 @@ def club_dashboard(user: Dict = Depends(get_current_user)):
     club_ids = [c["id"] for c in user["approved_clubs"]]
     conn = get_connection()
     try:
-        placeholders = ",".join("?" for _ in club_ids)
-        events = [
-            dict(e)
-            for e in conn.execute(
-                f"""SELECT ce.*, c.name AS club_name, r.name AS room_name,
-                           (SELECT COALESCE(SUM(sr.group_size), 0)
-                            FROM study_sessions ss
-                            JOIN session_registrations sr ON sr.session_id = ss.id AND sr.status = 'confirmed'
-                            WHERE ss.club_event_id = ce.id) AS registered_count
-                    FROM club_events ce
-                    JOIN clubs c ON ce.club_id = c.id
-                    JOIN rooms r ON ce.room_id = r.id
-                    WHERE ce.club_id IN ({placeholders})
-                    ORDER BY ce.event_date, ce.start_time""",
-                club_ids,
+        events = []
+        if club_ids:
+            placeholders = ",".join("?" for _ in club_ids)
+            events = [
+                dict(e)
+                for e in conn.execute(
+                    f"""SELECT ce.*, c.name AS club_name, r.name AS room_name,
+                               (SELECT COALESCE(SUM(sr.group_size), 0)
+                                FROM study_sessions ss
+                                JOIN session_registrations sr ON sr.session_id = ss.id AND sr.status = 'confirmed'
+                                WHERE ss.club_event_id = ce.id) AS registered_count
+                        FROM club_events ce
+                        JOIN clubs c ON ce.club_id = c.id
+                        JOIN rooms r ON ce.room_id = r.id
+                        WHERE ce.club_id IN ({placeholders})
+                        ORDER BY ce.event_date, ce.start_time""",
+                    club_ids,
+                ).fetchall()
+            ]
+        my_sessions = [
+            dict(s)
+            for s in conn.execute(
+                """SELECT s.*, r.name AS room_name
+                   FROM study_sessions s
+                   JOIN rooms r ON r.id = s.room_id
+                   WHERE s.created_by = ? AND s.status = 'active' AND s.club_event_id IS NULL
+                   ORDER BY s.session_date, s.start_time""",
+                (user["id"],),
             ).fetchall()
         ]
         return {
             "clubs": user["approved_clubs"],
             "events": events,
+            "sessions": my_sessions,
             "pending_count": sum(1 for e in events if e["status"] == "pending_approval"),
             "confirmed_count": sum(1 for e in events if e["status"] == "confirmed"),
         }
+    finally:
+        conn.close()
+
+
+@app.post("/api/club/register-club", status_code=201)
+def club_leader_register_club(payload: ClubLeaderSelfCreateClub, user: Dict = Depends(get_current_user)):
+    require_club_leader(user)
+    name = payload.name.strip()
+    if len(name) < 2:
+        raise HTTPException(status_code=400, detail="Club name must be at least 2 characters.")
+    conn = get_connection()
+    try:
+        with transaction(conn):
+            ts = now_tashkent_iso()
+            existing = conn.execute("SELECT id, name, category FROM clubs WHERE LOWER(name) = LOWER(?)", (name,)).fetchone()
+            if existing:
+                club_id = existing["id"]
+                club_name = existing["name"]
+                club_cat = existing["category"]
+            else:
+                cur = conn.execute(
+                    "INSERT INTO clubs (name, description, category, is_active, created_at) VALUES (?, ?, ?, 1, ?)",
+                    (name, payload.description.strip(), payload.category.strip() or "Student Club", ts),
+                )
+                club_id = cur.lastrowid
+                club_name = name
+                club_cat = payload.category.strip() or "Student Club"
+            conn.execute(
+                """INSERT INTO club_leaders (user_id, club_id, status, approved_by, approved_at)
+                   VALUES (?, ?, 'approved', ?, ?)
+                   ON CONFLICT(user_id, club_id) DO UPDATE SET status='approved', approved_at=excluded.approved_at""",
+                (user["id"], club_id, user["id"], ts),
+            )
+            conn.execute(
+                "INSERT OR IGNORE INTO user_roles (user_id, role, granted_by, granted_at) VALUES (?, 'club_leader', ?, ?)",
+                (user["id"], user["id"], ts),
+            )
+            _log_admin(conn, user["id"], "club_leader_register_club", "club", str(club_id), f"{club_name} by @{user.get('username') or user['full_name']}")
+            return {"id": club_id, "name": club_name, "category": club_cat}
+    finally:
+        conn.close()
+
+
+@app.post("/api/club/sessions", status_code=201)
+def club_leader_create_session(payload: AdminSessionCreate, user: Dict = Depends(get_current_user)):
+    require_club_leader(user)
+    if to_mins(payload.end_time) <= to_mins(payload.start_time):
+        raise HTTPException(status_code=400, detail="End time must be after start time.")
+    conn = get_connection()
+    try:
+        with transaction(conn):
+            room = conn.execute("SELECT id, name, capacity FROM rooms WHERE id = ?", (payload.room_id,)).fetchone()
+            if not room:
+                raise HTTPException(status_code=404, detail="Room not found.")
+            ts = now_tashkent_iso()
+            prefix = "QS-" if payload.session_type == "quiet" else "CS-"
+            code = prefix + uuid.uuid4().hex[:5].upper()
+            min_grp = 3 if payload.session_type == "collaboration" else 1
+            max_cap = min(payload.max_capacity, int(room["capacity"]))
+            cur = conn.execute(
+                """INSERT INTO study_sessions
+                   (session_code, session_type, title, description, room_id, session_date, start_time, end_time,
+                    max_capacity, min_group_size, max_groups, club_event_id, is_public, status, created_by, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, 'active', ?, ?)""",
+                (code, payload.session_type, payload.title.strip(), payload.description.strip(), payload.room_id,
+                 payload.session_date, payload.start_time, payload.end_time, max_cap, min_grp, payload.max_groups, user["id"], ts),
+            )
+            _log_admin(conn, user["id"], "club_create_session", "session", str(cur.lastrowid), f"{payload.title} by @{user.get('username') or user['full_name']}")
+            return {"session_id": cur.lastrowid, "session_code": code, "status": "active"}
+    finally:
+        conn.close()
+
+
+@app.delete("/api/club/sessions/{session_id}")
+def club_leader_delete_session(session_id: int, user: Dict = Depends(get_current_user)):
+    require_club_leader(user)
+    conn = get_connection()
+    try:
+        with transaction(conn):
+            s = conn.execute("SELECT id, title, created_by FROM study_sessions WHERE id = ?", (session_id,)).fetchone()
+            if not s:
+                raise HTTPException(status_code=404, detail="Session not found.")
+            if not user.get("is_admin") and s["created_by"] != user["id"]:
+                raise HTTPException(status_code=403, detail="You can only delete sessions you created.")
+            conn.execute("UPDATE study_sessions SET status = 'cancelled' WHERE id = ?", (session_id,))
+            conn.execute("UPDATE session_registrations SET status = 'cancelled' WHERE session_id = ? AND status = 'confirmed'", (session_id,))
+            return {"session_id": session_id, "status": "deleted"}
     finally:
         conn.close()
 
@@ -1262,14 +1365,46 @@ def admin_overview(user: Dict = Depends(get_current_user)):
         rooms = [dict(r) for r in conn.execute("SELECT r.*, p.access_mode, p.open_time, p.close_time, p.buffer_minutes FROM rooms r JOIN room_permissions p ON r.id=p.room_id ORDER BY r.floor, r.id").fetchall()]
         clubs = [dict(c) for c in conn.execute("SELECT * FROM clubs ORDER BY id").fetchall()]
         users = [dict(u) for u in conn.execute("SELECT * FROM users ORDER BY id").fetchall()]
-        pending_events = [dict(e) for e in conn.execute("SELECT ce.*, c.name AS club_name FROM club_events ce JOIN clubs c ON ce.club_id=c.id ORDER BY ce.id DESC").fetchall()]
+        pending_events = [
+            dict(e)
+            for e in conn.execute(
+                """SELECT ce.*, c.name AS club_name, u.full_name AS creator_name, u.username AS creator_username
+                   FROM club_events ce
+                   JOIN clubs c ON ce.club_id = c.id
+                   LEFT JOIN users u ON u.id = ce.leader_user_id
+                   ORDER BY ce.id DESC"""
+            ).fetchall()
+        ]
         reservations = [dict(r) for r in conn.execute("SELECT rr.*, u.full_name FROM room_reservations rr JOIN users u ON rr.user_id=u.id ORDER BY rr.id DESC LIMIT 50").fetchall()]
         audit = [dict(a) for a in conn.execute("SELECT * FROM admin_actions ORDER BY id DESC LIMIT 30").fetchall()]
+        wl_rows = conn.execute("SELECT id, username, created_at FROM club_leader_whitelist ORDER BY username").fetchall()
+        users_by_un = {(u.get("username") or "").strip().lstrip("@").lower(): u for u in users if u.get("username")}
+        leader_clubs_rows = conn.execute(
+            """SELECT cl.user_id, c.name AS club_name
+               FROM club_leaders cl JOIN clubs c ON c.id = cl.club_id
+               WHERE cl.status = 'approved'"""
+        ).fetchall()
+        clubs_by_uid = {}
+        for lc in leader_clubs_rows:
+            clubs_by_uid.setdefault(lc["user_id"], []).append(lc["club_name"])
+        whitelist_enriched = []
+        for w in wl_rows:
+            un = (w["username"] or "").strip().lstrip("@").lower()
+            u_match = users_by_un.get(un)
+            whitelist_enriched.append({
+                "id": w["id"],
+                "username": un,
+                "joined": bool(u_match),
+                "full_name": u_match["full_name"] if u_match else "",
+                "clubs": clubs_by_uid.get(u_match["id"], []) if u_match else [],
+                "created_at": w["created_at"],
+            })
         return {
             "rooms": rooms,
             "clubs": clubs,
             "users": users,
             "club_events": pending_events,
+            "club_leader_whitelist": whitelist_enriched,
             "reservations": reservations,
             "audit_log": audit,
             "club_auto_approve": _get_setting(conn, "club_auto_approve", "false") == "true",
@@ -1278,7 +1413,12 @@ def admin_overview(user: Dict = Depends(get_current_user)):
             "sessions": [
                 dict(s)
                 for s in conn.execute(
-                    "SELECT s.*, r.name AS room_name FROM study_sessions s JOIN rooms r ON s.room_id = r.id WHERE s.status = 'active' ORDER BY s.session_date, s.start_time"
+                    """SELECT s.*, r.name AS room_name, u.full_name AS creator_name, u.username AS creator_username
+                       FROM study_sessions s
+                       JOIN rooms r ON s.room_id = r.id
+                       LEFT JOIN users u ON u.id = s.created_by
+                       WHERE s.status = 'active'
+                       ORDER BY s.session_date, s.start_time"""
                 ).fetchall()
             ],
         }
@@ -1471,6 +1611,52 @@ def admin_approve_club_leader(payload: AdminClubLeaderApprove, user: Dict = Depe
             )
             _log_admin(conn, user["id"], f"{status}_club_leader", "user", str(payload.user_id), f"club_id={payload.club_id}")
             return {"user_id": payload.user_id, "club_id": payload.club_id, "status": status}
+    finally:
+        conn.close()
+
+
+@app.post("/api/admin/club-leaders/whitelist", status_code=201)
+def admin_add_club_leader_whitelist(payload: AdminWhitelistAdd, user: Dict = Depends(get_current_user)):
+    require_admin(user)
+    clean_un = payload.username.strip().lstrip("@").lower()
+    if len(clean_un) < 2:
+        raise HTTPException(status_code=400, detail="Enter a valid Telegram username.")
+    conn = get_connection()
+    try:
+        with transaction(conn):
+            ts = now_tashkent_iso()
+            conn.execute(
+                "INSERT OR IGNORE INTO club_leader_whitelist (username, added_by, created_at) VALUES (?, ?, ?)",
+                (clean_un, user["id"], ts),
+            )
+            u_match = conn.execute("SELECT id FROM users WHERE LOWER(username) = ?", (clean_un,)).fetchone()
+            if u_match:
+                conn.execute(
+                    "INSERT OR IGNORE INTO user_roles (user_id, role, granted_by, granted_at) VALUES (?, 'club_leader', ?, ?)",
+                    (u_match["id"], user["id"], ts),
+                )
+            _log_admin(conn, user["id"], "add_club_leader_whitelist", "user", clean_un, f"Added @{clean_un}")
+            return {"username": clean_un, "status": "added"}
+    finally:
+        conn.close()
+
+
+@app.delete("/api/admin/club-leaders/whitelist/{username}")
+def admin_remove_club_leader_whitelist(username: str, user: Dict = Depends(get_current_user)):
+    require_admin(user)
+    clean_un = username.strip().lstrip("@").lower()
+    conn = get_connection()
+    try:
+        with transaction(conn):
+            conn.execute("DELETE FROM club_leader_whitelist WHERE LOWER(username) = ?", (clean_un,))
+            u_match = conn.execute("SELECT id FROM users WHERE LOWER(username) = ?", (clean_un,)).fetchone()
+            if u_match:
+                is_adm = conn.execute("SELECT 1 FROM user_roles WHERE user_id = ? AND role = 'admin'", (u_match["id"],)).fetchone()
+                if not is_adm:
+                    conn.execute("DELETE FROM user_roles WHERE user_id = ? AND role = 'club_leader'", (u_match["id"],))
+                    conn.execute("UPDATE club_leaders SET status = 'revoked' WHERE user_id = ?", (u_match["id"],))
+            _log_admin(conn, user["id"], "remove_club_leader_whitelist", "user", clean_un, f"Removed @{clean_un}")
+            return {"username": clean_un, "status": "removed"}
     finally:
         conn.close()
 
