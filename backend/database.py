@@ -421,11 +421,14 @@ def init_db(db_path: str = None, seed: bool = True):
             """UPDATE classroom_schedules
                SET room_id = '301', instructor = 'Dr. Nilufar Khakimova'
                WHERE room_id = '201' AND day_of_week = 'Friday'
-                 AND start_time = '08:00' AND course_name = 'COM 263 (Int. Trade)'"""
+                 AND start_time = '08:00' AND course_title = 'COM 263 (Int. Trade)'"""
         )
         conn.commit()
     except Exception:
-        pass
+        try:
+            conn.rollback()
+        except Exception:
+            pass
     # Ensure every room has a unique QR check-in token
     import secrets
     missing_qr = conn.execute("SELECT id FROM rooms WHERE qr_token IS NULL OR qr_token = ''").fetchall()
