@@ -245,6 +245,21 @@ def _compute_full_intervals(
     return merge_intervals(full_ivs)
 
 
+def get_effective_hours(conn, perm_row, target_date: str):
+    """Return (open_min, close_min), using Admin-configured weekend hours on Saturday/Sunday."""
+    dow = weekday_name(target_date)
+    if dow in ("Saturday", "Sunday"):
+        try:
+            wo = conn.execute("SELECT value FROM platform_settings WHERE key = 'weekend_open_time'").fetchone()
+            wc = conn.execute("SELECT value FROM platform_settings WHERE key = 'weekend_close_time'").fetchone()
+            o_str = (wo["value"] if wo and wo["value"] else "08:00")
+            c_str = (wc["value"] if wc and wc["value"] else "21:00")
+            return to_mins(o_str), to_mins(c_str)
+        except Exception:
+            return to_mins("08:00"), to_mins("21:00")
+    return to_mins(perm_row["open_time"]), to_mins(perm_row["close_time"])
+
+
 def compute_room_availability(
     conn,
     room_row,
@@ -257,8 +272,7 @@ def compute_room_availability(
     Returns exact status, occupied_seats, available_seats, free_until,
     remaining_minutes, next_available_window, and all continuous bookable windows.
     """
-    open_min = to_mins(perm_row["open_time"])
-    close_min = to_mins(perm_row["close_time"])
+    open_min, close_min = get_effective_hours(conn, perm_row, target_date)
     buffer_min = int(perm_row["buffer_minutes"] or 0)
     now_min = to_mins(check_time)
     capacity = int(room_row["capacity"])
@@ -444,8 +458,7 @@ def check_capacity_available(
     e_min = to_mins(end_time)
     if e_min <= s_min:
         return False, "End time must be after start time.", 0
-    open_min = to_mins(perm_row["open_time"])
-    close_min = to_mins(perm_row["close_time"])
+    open_min, close_min = get_effective_hours(conn, perm_row, target_date)
     if s_min < open_min or e_min > close_min:
         return False, f"Requested time is outside room booking hours ({perm_row['open_time']}–{perm_row['close_time']}).", 0
 
