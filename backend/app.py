@@ -12,7 +12,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from .auth import get_current_user, require_admin, require_club_leader
-from .availability import check_capacity_available, compute_peak_occupancy, compute_room_availability, get_room_blocking_events, is_interval_free, to_mins
+from .availability import is_new_year_closed, FALL_CLASSES_END_DATE, check_capacity_available, compute_peak_occupancy, compute_room_availability, get_room_blocking_events, is_interval_free, to_mins
 from .config import (
     APP_TIMEZONE,
     MAX_CLUB_RESERVATION_MINUTES,
@@ -38,6 +38,7 @@ from .schemas import (
     UserPrivacyUpdate,
     ClubLeaderSelfCreateClub,
     AdminWhitelistAdd,
+    UserStudyProfileUpdate,
 )
 
 app = FastAPI(title="AUT SpaceHub API", version="2.0.0")
@@ -415,7 +416,7 @@ BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 def serve_mini_app():
     path = os.path.join(BASE_DIR, "frontend", "index.html")
     if os.path.exists(path):
-        return FileResponse(path)
+        return FileResponse(path, headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
     return HTMLResponse("<h1>AUT SpaceHub API Running</h1>")
 
 
@@ -423,7 +424,7 @@ def serve_mini_app():
 def serve_admin_panel():
     path = os.path.join(BASE_DIR, "admin", "index.html")
     if os.path.exists(path):
-        return FileResponse(path)
+        return FileResponse(path, headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
     return HTMLResponse("<h1>AUT SpaceHub Admin Panel</h1>")
 
 
@@ -454,6 +455,26 @@ def get_me(user: Dict = Depends(get_current_user)):
             "schedule_term": schedule_term,
             "timezone": TIMEZONE_NAME,
             "notifications": notifs,
+            "is_new_year_closed": is_new_year_closed(now_tashkent_iso()[:10]),
+            "cohort_catalog": COHORT_CATALOG,
+            "my_classes": [
+                dict(c)
+                for c in (
+                    conn.execute(
+                        """SELECT cs.room_id, r.name AS room_name, r.floor, cs.day_of_week,
+                                  cs.start_time, cs.end_time, cs.course_title, cs.instructor
+                           FROM classroom_schedules cs
+                           JOIN rooms r ON r.id = cs.room_id
+                           WHERE cs.course_title LIKE ?
+                           ORDER BY CASE cs.day_of_week
+                             WHEN 'Monday' THEN 1 WHEN 'Tuesday' THEN 2 WHEN 'Wednesday' THEN 3
+                             WHEN 'Thursday' THEN 4 WHEN 'Friday' THEN 5 ELSE 6 END, cs.start_time""",
+                        (f"%({user.get('study_cohort')})%",),
+                    ).fetchall()
+                    if user.get("study_cohort") and now_tashkent_iso()[:10] <= FALL_CLASSES_END_DATE
+                    else []
+                )
+            ],
             "max_group_seats": int(_get_setting(conn, "max_group_seats", "6")),
             "max_booking_hours": int(_get_setting(conn, "max_booking_hours", "2")),
             "weekend_open_time": _get_setting(conn, "weekend_open_time", "08:00"),
@@ -476,6 +497,30 @@ def update_my_privacy(payload: UserPrivacyUpdate, user: Dict = Depends(get_curre
             val = 1 if payload.show_name_in_occupancy else 0
             conn.execute("UPDATE users SET show_name_in_occupancy = ? WHERE id = ?", (val, user["id"]))
             return {"show_name_in_occupancy": bool(val)}
+    finally:
+        conn.close()
+
+
+COHORT_CATALOG = [
+    {"year": "1st Year (2026 Intake)", "cohorts": ["Sec 1", "Sec 2", "Sec 3", "Sec 4", "Sec 5", "Sec 7", "Sec 8", "Sec 10", "Sec 11"]},
+    {"year": "2nd Year (2025 Intake)", "cohorts": ["Int. Trade", "BA Sec A", "BA Sec B", "Bus & Tech", "Tourism", "CS 2025", "SE 2025", "Data Sci", "Ind. Eng"]},
+    {"year": "3rd Year (2024 Intake)", "cohorts": ["SE 2024"]},
+    {"year": "Master's (Graduate)", "cohorts": ["M.S. SE"]},
+]
+
+
+@app.patch("/api/me/study-profile")
+def update_my_study_profile(payload: UserStudyProfileUpdate, user: Dict = Depends(get_current_user)):
+    conn = get_connection()
+    try:
+        with transaction(conn):
+            yr = payload.study_year.strip()
+            coh = payload.study_cohort.strip()
+            conn.execute(
+                "UPDATE users SET study_year = ?, study_cohort = ? WHERE id = ?",
+                (yr, coh, user["id"]),
+            )
+            return {"study_year": yr, "study_cohort": coh}
     finally:
         conn.close()
 
@@ -2258,8 +2303,15 @@ async def telegram_webhook(request: Request):
             finally:
                 conn.close()
             return {"ok": True}
+        ny_prefix = (
+            "🎉 <b>Happy New Year from AUT SpaceHub!</b>\n"
+            "Campus &amp; study rooms are closed <b>Dec 30 – Jan 2</b> and reopen normally on <b>January 3</b>.\n\n"
+            if is_new_year_closed(now_tashkent_iso()[:10])
+            else ""
+        )
         reply = (
-            f"👋 <b>Welcome to AUT SpaceHub, {first_name}!</b>\n\n"
+            ny_prefix
+            + f"👋 <b>Welcome to AUT SpaceHub, {first_name}!</b>\n\n"
             "Find live free classrooms at <b>AUT Beshyogoch Campus</b>, book quiet study slots, "
             "join Collaboration sessions, or submit club events — all right inside Telegram.\n\n"
             "Tap <b>📱 Share My Contact</b> below to complete your AUT student registration, or tap <b>Open AUT SpaceHub</b>."
