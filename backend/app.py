@@ -399,6 +399,21 @@ def get_holiday_calendar(conn, year: int) -> List[Dict]:
     ]
 
 
+def get_upcoming_holiday_calendar(conn, today_str: str) -> List[Dict]:
+    """Return every holiday with its NEXT upcoming date (rolling past dates to next year), sorted chronologically."""
+    year = int(today_str[:4])
+    this_yr = {h["key"]: h for h in get_holiday_calendar(conn, year)}
+    next_yr = {h["key"]: h for h in get_holiday_calendar(conn, year + 1)}
+    upcoming = []
+    for key, h in this_yr.items():
+        if h["date"] < today_str and next_yr[key]["date"] >= today_str:
+            upcoming.append(next_yr[key])
+        else:
+            upcoming.append(h)
+    upcoming.sort(key=lambda x: x["date"])
+    return upcoming
+
+
 def _broadcast_holiday_to_users(conn, holiday: Dict, broadcast_year: int) -> int:
     rows = conn.execute("SELECT DISTINCT telegram_id FROM users WHERE telegram_id IS NOT NULL").fetchall()
     chat_ids = [int(r["telegram_id"]) for r in rows if str(r["telegram_id"]).isdigit()]
@@ -1738,7 +1753,7 @@ def admin_overview(user: Dict = Depends(get_current_user)):
                     **h,
                     "sent": bool(conn.execute("SELECT 1 FROM holiday_broadcast_log WHERE holiday_key = ? AND broadcast_year = ?", (h["key"], int(h["date"][:4]))).fetchone()),
                 }
-                for h in get_holiday_calendar(conn, int(now_tashkent_iso()[:4]))
+                for h in get_upcoming_holiday_calendar(conn, now_tashkent_iso()[:10])
             ],
             "check_in_grace_minutes": int(_get_setting(conn, "check_in_grace_minutes", "15")),
             "sessions": [
