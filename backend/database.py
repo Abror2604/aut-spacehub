@@ -403,6 +403,8 @@ def init_db(db_path: str = None, seed: bool = True):
         "ALTER TABLE users ADD COLUMN last_active_at TEXT DEFAULT ''",
         "ALTER TABLE study_sessions ADD COLUMN created_by_user_id INTEGER REFERENCES users(id)",
         "ALTER TABLE room_reservations ADD COLUMN expiry_reminder_sent INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE users ADD COLUMN study_year TEXT DEFAULT ''",
+        "ALTER TABLE users ADD COLUMN study_cohort TEXT DEFAULT ''",
     ):
         try:
             conn.execute(alter_sql)
