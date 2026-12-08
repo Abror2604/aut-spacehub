@@ -301,6 +301,152 @@ def sweep_expired_reservations(conn, now_iso_override: Optional[str] = None) -> 
     return expired_count
 
 
+
+def _thanksgiving_date_str(year: int) -> str:
+    """Return YYYY-MM-DD for U.S. Thanksgiving (4th Thursday of November)."""
+    from datetime import date
+    nov1 = date(year, 11, 1)
+    # Thursday is weekday() == 3
+    days_to_first_thu = (3 - nov1.weekday()) % 7
+    day = 1 + days_to_first_thu + 21
+    return f"{year:04d}-11-{day:02d}"
+
+
+def get_holiday_calendar(conn, year: int) -> List[Dict]:
+    ramadan_dt = _get_setting(conn, "ramadan_hayit_date", "2027-03-10")
+    kurban_dt = _get_setting(conn, "kurban_hayit_date", "2027-05-17")
+    return [
+        {
+            "key": "new_year", "name": "New Year's Day (Yangi Yil)", "region": "UZ & US",
+            "date": f"{year:04d}-01-01",
+            "message": "🎉 <b>Happy New Year!</b>\n\nWishing all AUT students, faculty, and staff a bright, healthy, and successful year ahead! ✨\n— <i>AUT SpaceHub</i>",
+        },
+        {
+            "key": "defenders_day", "name": "Defenders of the Motherland Day", "region": "Uzbekistan",
+            "date": f"{year:04d}-01-14",
+            "message": "🇺🇿 <b>Happy Defenders of the Motherland Day!</b>\n\nWarm wishes of peace, strength, and pride to all defenders and everyone at AUT!\n— <i>AUT SpaceHub</i>",
+        },
+        {
+            "key": "valentines_day", "name": "Valentine's Day", "region": "US & Global",
+            "date": f"{year:04d}-02-14",
+            "message": "❤️ <b>Happy Valentine's Day!</b>\n\nWishing you warmth, kindness, and great moments with friends and loved ones today!\n— <i>AUT SpaceHub</i>",
+        },
+        {
+            "key": "womens_day", "name": "International Women's Day", "region": "Uzbekistan & Global",
+            "date": f"{year:04d}-03-08",
+            "message": "🌷 <b>Happy International Women's Day!</b>\n\nCelebrating the inspiring women students, professors, and staff across AUT. Wishing you joy and success! 💐\n— <i>AUT SpaceHub</i>",
+        },
+        {
+            "key": "ramadan_hayit", "name": "Ramadan Hayit (Eid al-Fitr)", "region": "Uzbekistan",
+            "date": ramadan_dt,
+            "message": "🌙 <b>Ramadan Hayit Mubarak!</b>\n\nWishing peace, happiness, and abundant blessings to you and your loved ones.\n— <i>AUT SpaceHub</i>",
+        },
+        {
+            "key": "navruz", "name": "Navruz", "region": "Uzbekistan",
+            "date": f"{year:04d}-03-21",
+            "message": "🌸 <b>Happy Navruz! (Navro'z Muborak!)</b>\n\nMay this spring bring fresh energy, renewal, prosperity, and joy to the entire AUT community! 🌿\n— <i>AUT SpaceHub</i>",
+        },
+        {
+            "key": "remembrance_day", "name": "Day of Remembrance and Honor", "region": "Uzbekistan",
+            "date": f"{year:04d}-05-09",
+            "message": "🕊️ <b>Day of Remembrance and Honor</b>\n\nHonoring the courage, sacrifice, and legacy of past generations with gratitude and respect.\n— <i>AUT SpaceHub</i>",
+        },
+        {
+            "key": "kurban_hayit", "name": "Kurban Hayit (Eid al-Adha)", "region": "Uzbekistan",
+            "date": kurban_dt,
+            "message": "🌙 <b>Kurban Hayit Mubarak!</b>\n\nWishing you, your family, and friends peace, harmony, and joyful celebrations.\n— <i>AUT SpaceHub</i>",
+        },
+        {
+            "key": "us_independence", "name": "U.S. Independence Day (4th of July)", "region": "USA",
+            "date": f"{year:04d}-07-04",
+            "message": "🇺🇸 <b>Happy 4th of July!</b>\n\nWarm Independence Day wishes from the American University of Technology community! 🎆\n— <i>AUT SpaceHub</i>",
+        },
+        {
+            "key": "uz_independence", "name": "Independence Day of Uzbekistan", "region": "Uzbekistan",
+            "date": f"{year:04d}-09-01",
+            "message": "🇺🇿 <b>Happy Independence Day of Uzbekistan! (Mustaqillik Kuni Muborak!)</b>\n\nWishing our country continued peace, progress, and prosperity! ✨\n— <i>AUT SpaceHub</i>",
+        },
+        {
+            "key": "teachers_day", "name": "Teachers' and Mentors' Day", "region": "Uzbekistan",
+            "date": f"{year:04d}-10-01",
+            "message": "🎓 <b>Happy Teachers' and Mentors' Day!</b>\n\nThank you to every professor and mentor at AUT for guiding, inspiring, and shaping our future! 🌟\n— <i>AUT SpaceHub</i>",
+        },
+        {
+            "key": "halloween", "name": "Halloween", "region": "USA",
+            "date": f"{year:04d}-10-31",
+            "message": "🎃 <b>Happy Halloween!</b>\n\nHave a fun, spooky, and creative day around campus — don't forget to book your study room! 👻\n— <i>AUT SpaceHub</i>",
+        },
+        {
+            "key": "students_day", "name": "International Students' Day", "region": "Global & Campus",
+            "date": f"{year:04d}-11-17",
+            "message": "🎒 <b>Happy International Students' Day!</b>\n\nCelebrating every AUT student working hard toward big dreams — keep shining! 🚀\n— <i>AUT SpaceHub</i>",
+        },
+        {
+            "key": "thanksgiving", "name": "Thanksgiving Day", "region": "USA",
+            "date": _thanksgiving_date_str(year),
+            "message": "🦃 <b>Happy Thanksgiving!</b>\n\nWishing the AUT community a warm day filled with gratitude, good company, and rest! 🍂\n— <i>AUT SpaceHub</i>",
+        },
+        {
+            "key": "constitution_day", "name": "Constitution Day of Uzbekistan", "region": "Uzbekistan",
+            "date": f"{year:04d}-12-08",
+            "message": "🇺🇿 <b>Happy Constitution Day of Uzbekistan!</b>\n\nWishing everyone at AUT peace, justice, and continued success! ✨\n— <i>AUT SpaceHub</i>",
+        },
+        {
+            "key": "christmas", "name": "Christmas Day", "region": "USA & Global",
+            "date": f"{year:04d}-12-25",
+            "message": "🎄 <b>Merry Christmas!</b>\n\nWishing warmth, peace, and joyful holidays to everyone celebrating across the AUT community! ✨\n— <i>AUT SpaceHub</i>",
+        },
+    ]
+
+
+def _broadcast_holiday_to_users(conn, holiday: Dict, broadcast_year: int) -> int:
+    rows = conn.execute("SELECT DISTINCT telegram_id FROM users WHERE telegram_id IS NOT NULL").fetchall()
+    chat_ids = [int(r["telegram_id"]) for r in rows if str(r["telegram_id"]).isdigit()]
+    sent_cnt = 0
+    for cid in chat_ids:
+        res = _tg_api_call("sendMessage", {
+            "chat_id": cid,
+            "text": holiday["message"],
+            "parse_mode": "HTML",
+        })
+        if res and res.get("ok"):
+            sent_cnt += 1
+        time.sleep(0.05)
+    with transaction(conn):
+        conn.execute(
+            """INSERT INTO holiday_broadcast_log (holiday_key, broadcast_year, sent_count, sent_at)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(holiday_key, broadcast_year) DO UPDATE SET sent_count = excluded.sent_count, sent_at = excluded.sent_at""",
+            (holiday["key"], broadcast_year, sent_cnt, now_tashkent_iso()),
+        )
+    return sent_cnt
+
+
+def check_and_send_holiday_greetings(conn, now_iso_override: Optional[str] = None) -> int:
+    """Automatically sends warm holiday greetings in Telegram between 09:00 and 12:00 Tashkent, once per holiday/year."""
+    now_iso = now_iso_override or now_tashkent_iso()
+    today_str = now_iso[:10]
+    now_hhmm = now_iso[11:16]
+    mins = to_mins(now_hhmm)
+    # Only auto-broadcast in the morning window (09:00-12:00) so late-night deploys never disturb students
+    if not (9 * 60 <= mins <= 12 * 60):
+        return 0
+    year = int(today_str[:4])
+    holidays = get_holiday_calendar(conn, year)
+    total_sent = 0
+    for h in holidays:
+        if h["date"] != today_str:
+            continue
+        already = conn.execute(
+            "SELECT id FROM holiday_broadcast_log WHERE holiday_key = ? AND broadcast_year = ?",
+            (h["key"], year),
+        ).fetchone()
+        if already:
+            continue
+        total_sent += _broadcast_holiday_to_users(conn, h, year)
+    return total_sent
+
+
 def _campus_hours_expiry_loop():
     """Runs every 60s ONLY during campus hours (08:00-21:15 Tashkent) so Neon Free sleeps overnight."""
     while True:
@@ -312,6 +458,7 @@ def _campus_hours_expiry_loop():
                 c = get_connection()
                 try:
                     sweep_expired_reservations(c)
+                    check_and_send_holiday_greetings(c)
                 finally:
                     c.close()
         except Exception:
@@ -1586,6 +1733,13 @@ def admin_overview(user: Dict = Depends(get_current_user)):
             "max_booking_hours": int(_get_setting(conn, "max_booking_hours", "2")),
             "weekend_open_time": _get_setting(conn, "weekend_open_time", "08:00"),
             "weekend_close_time": _get_setting(conn, "weekend_close_time", "21:00"),
+            "holidays": [
+                {
+                    **h,
+                    "sent": bool(conn.execute("SELECT 1 FROM holiday_broadcast_log WHERE holiday_key = ? AND broadcast_year = ?", (h["key"], int(h["date"][:4]))).fetchone()),
+                }
+                for h in get_holiday_calendar(conn, int(now_tashkent_iso()[:4]))
+            ],
             "check_in_grace_minutes": int(_get_setting(conn, "check_in_grace_minutes", "15")),
             "sessions": [
                 dict(s)
@@ -2095,6 +2249,46 @@ def admin_analytics(
             "peak_hours": [{"hour": k, "seats": v} for k, v in peak_hours.items()],
             "weekdays": [{"day": k, "seats": v} for k, v in weekday_counts.items()],
         }
+    finally:
+        conn.close()
+
+
+@app.post("/api/admin/holidays/{holiday_key}/preview")
+def admin_preview_holiday(holiday_key: str, user: Dict = Depends(get_current_user)):
+    require_admin(user)
+    conn = get_connection()
+    try:
+        year = int(now_tashkent_iso()[:4])
+        h = next((x for x in get_holiday_calendar(conn, year) if x["key"] == holiday_key), None)
+        if not h:
+            raise HTTPException(status_code=404, detail="Holiday not found.")
+        chat_id = user.get("telegram_id")
+        if not chat_id or not str(chat_id).isdigit():
+            raise HTTPException(status_code=400, detail="Open Admin from Telegram to receive preview.")
+        ok = _tg_api_call("sendMessage", {
+            "chat_id": int(chat_id),
+            "text": f"[PREVIEW]\n\n{h['message']}",
+            "parse_mode": "HTML",
+        })
+        if not ok or not ok.get("ok"):
+            raise HTTPException(status_code=502, detail="Could not send preview message to Telegram.")
+        return {"ok": True, "holiday": h["name"]}
+    finally:
+        conn.close()
+
+
+@app.post("/api/admin/holidays/{holiday_key}/broadcast")
+def admin_broadcast_holiday_now(holiday_key: str, user: Dict = Depends(get_current_user)):
+    require_admin(user)
+    conn = get_connection()
+    try:
+        year = int(now_tashkent_iso()[:4])
+        h = next((x for x in get_holiday_calendar(conn, year) if x["key"] == holiday_key), None)
+        if not h:
+            raise HTTPException(status_code=404, detail="Holiday not found.")
+        cnt = _broadcast_holiday_to_users(conn, h, year)
+        _log_admin(conn, user["id"], "broadcast_holiday", "holiday", holiday_key, f"sent={cnt}")
+        return {"ok": True, "holiday": h["name"], "sent_count": cnt}
     finally:
         conn.close()
 
