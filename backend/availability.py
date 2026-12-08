@@ -10,6 +10,15 @@ from typing import Dict, List, Optional, Tuple
 from .config import TIMEZONE_NAME
 
 
+FALL_CLASSES_END_DATE = "2026-12-29"
+NEW_YEAR_CLOSED_START = "2026-12-30"
+NEW_YEAR_CLOSED_END = "2027-01-02"
+
+
+def is_new_year_closed(date_str: str) -> bool:
+    return bool(date_str) and NEW_YEAR_CLOSED_START <= date_str <= NEW_YEAR_CLOSED_END
+
+
 def to_mins(hhmm: str) -> int:
     h, m = hhmm.strip().split(":")
     return int(h) * 60 + int(m)
@@ -64,22 +73,23 @@ def get_room_blocking_events(conn, room_id: str, target_date: str) -> List[Dict]
     dow = weekday_name(target_date)
     blocks: List[Dict] = []
 
-    # 1. Recurring classes (exclusive)
-    for r in conn.execute(
-        "SELECT id, start_time, end_time, course_title, instructor FROM classroom_schedules WHERE room_id = ? AND day_of_week = ?",
-        (room_id, dow),
-    ).fetchall():
-        blocks.append({
-            "source": "class",
-            "title": r["course_title"],
-            "subtitle": r["instructor"],
-            "start": r["start_time"],
-            "end": r["end_time"],
-            "start_min": to_mins(r["start_time"]),
-            "end_min": to_mins(r["end_time"]),
-            "exclusive": True,
-            "seats": 0,
-        })
+    # 1. Recurring classes (exclusive; Fall 2026 classes end Dec 29, 2026)
+    if target_date <= FALL_CLASSES_END_DATE:
+        for r in conn.execute(
+            "SELECT id, start_time, end_time, course_title, instructor FROM classroom_schedules WHERE room_id = ? AND day_of_week = ?",
+            (room_id, dow),
+        ).fetchall():
+            blocks.append({
+                "source": "class",
+                "title": r["course_title"],
+                "subtitle": r["instructor"],
+                "start": r["start_time"],
+                "end": r["end_time"],
+                "start_min": to_mins(r["start_time"]),
+                "end_min": to_mins(r["end_time"]),
+                "exclusive": True,
+                "seats": 0,
+            })
 
     # 2. Schedule exceptions / admin blocks (exclusive)
     for r in conn.execute(
@@ -283,6 +293,35 @@ def compute_room_availability(
     sched_count = conn.execute("SELECT COUNT(*) AS cnt FROM classroom_schedules").fetchone()["cnt"]
     schedule_warning = None if sched_count > 0 else "University timetable data is missing; availability cannot be confirmed."
 
+    if is_new_year_closed(target_date):
+        return {
+            "room_id": room_row["id"],
+            "name": room_row["name"],
+            "building": room_row["building"],
+            "floor": room_row["floor"],
+            "room_type": room_row["room_type"],
+            "capacity": capacity,
+            "occupied_seats": 0,
+            "available_seats": 0,
+            "amenities": room_row["amenities"],
+            "access_mode": access_mode,
+            "student_bookable": False,
+            "club_bookable": False,
+            "date": target_date,
+            "check_time": check_time,
+            "status": "closed",
+            "holiday_closed": True,
+            "holiday_message": "🎉 Happy New Year! Campus & study rooms are closed Dec 30 – Jan 2 and reopen normally on Jan 3.",
+            "free_until": None,
+            "remaining_minutes": 0,
+            "remaining_text": "Closed (New Year)",
+            "next_available_start": "2027-01-03 08:00",
+            "next_available_window": "Reopens Jan 3, 08:00",
+            "free_windows": [],
+            "events": [],
+            "schedule_warning": None,
+        }
+
     if access_mode == "unavailable" or not room_row["is_active"]:
         return {
             "room_id": room_row["id"],
@@ -458,6 +497,8 @@ def check_capacity_available(
     e_min = to_mins(end_time)
     if e_min <= s_min:
         return False, "End time must be after start time.", 0
+    if is_new_year_closed(target_date):
+        return False, "🎉 Happy New Year! Campus & study rooms are closed Dec 30 – Jan 2 and reopen on Jan 3.", 0
     open_min, close_min = get_effective_hours(conn, perm_row, target_date)
     if s_min < open_min or e_min > close_min:
         return False, f"Requested time is outside room booking hours ({perm_row['open_time']}–{perm_row['close_time']}).", 0
