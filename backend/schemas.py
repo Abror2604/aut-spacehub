@@ -126,3 +126,8 @@ class ClubLeaderSelfCreateClub(BaseModel):
 
 class AdminWhitelistAdd(BaseModel):
     username: str = Field(min_length=2, max_length=64)
+
+
+class UserStudyProfileUpdate(BaseModel):
+    study_year: str = Field(default="", max_length=60)
+    study_cohort: str = Field(default="", max_length=60)
