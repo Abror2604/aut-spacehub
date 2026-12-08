@@ -504,7 +504,7 @@ def update_my_privacy(payload: UserPrivacyUpdate, user: Dict = Depends(get_curre
 COHORT_CATALOG = [
     {"year": "1st Year (2026 Intake)", "cohorts": ["Sec 1", "Sec 2", "Sec 3", "Sec 4", "Sec 5", "Sec 7", "Sec 8", "Sec 10", "Sec 11"]},
     {"year": "2nd Year (2025 Intake)", "cohorts": ["Int. Trade", "BA Sec A", "BA Sec B", "Bus & Tech", "Tourism", "CS 2025", "SE 2025", "Data Sci", "Ind. Eng"]},
-    {"year": "3rd Year (2024 Intake)", "cohorts": ["SE 2024"]},
+    {"year": "3rd Year (2024 Intake)", "cohorts": ["Int. Trade 2024", "SE 2024"]},
     {"year": "Master's (Graduate)", "cohorts": ["M.S. SE"]},
 ]
 
