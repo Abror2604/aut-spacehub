@@ -10,6 +10,7 @@ SERIAL_ID_TABLES = {
     "clubs",
     "club_leaders",
     "club_leader_whitelist",
+    "holiday_broadcast_log",
     "classroom_schedules",
     "schedule_exceptions",
     "room_reservations",
@@ -242,6 +243,15 @@ CREATE TABLE IF NOT EXISTS club_leader_whitelist (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS holiday_broadcast_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    holiday_key TEXT NOT NULL,
+    broadcast_year INTEGER NOT NULL,
+    sent_count INTEGER NOT NULL DEFAULT 0,
+    sent_at TEXT NOT NULL,
+    UNIQUE(holiday_key, broadcast_year)
+);
+
 CREATE TABLE IF NOT EXISTS rooms (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -420,7 +430,7 @@ def init_db(db_path: str = None, seed: bool = True):
                 conn.execute(pg_sql)
             except Exception:
                 pass
-    for k, v in (("max_group_seats", "6"), ("check_in_grace_minutes", "15"), ("max_booking_hours", "2"), ("weekend_open_time", "08:00"), ("weekend_close_time", "21:00")):
+    for k, v in (("max_group_seats", "6"), ("check_in_grace_minutes", "15"), ("max_booking_hours", "2"), ("weekend_open_time", "08:00"), ("weekend_close_time", "21:00"), ("ramadan_hayit_date", "2027-03-10"), ("kurban_hayit_date", "2027-05-17")):
         try:
             conn.execute("INSERT OR IGNORE INTO platform_settings (key, value) VALUES (?, ?)", (k, v))
         except Exception:
