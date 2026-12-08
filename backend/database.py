@@ -457,6 +457,13 @@ def init_db(db_path: str = None, seed: bool = True):
                WHERE room_id = '201' AND day_of_week = 'Friday'
                  AND start_time = '08:00' AND course_title = 'COM 263 (Int. Trade)'"""
         )
+        for old_t, new_t in (
+            ("TGM 312 (Int. Trade)", "TGM 312 (Int. Trade 2024)"),
+            ("MGT 302 (Int. Trade)", "MGT 302 (Int. Trade 2024)"),
+            ("ECN 306 (Int. Trade)", "ECN 306 (Int. Trade 2024)"),
+            ("TGM 310 (Int. Trade)", "TGM 310 (Int. Trade 2024)"),
+        ):
+            conn.execute("UPDATE classroom_schedules SET course_title = ? WHERE course_title = ?", (new_t, old_t))
         conn.commit()
     except Exception:
         try:
@@ -562,7 +569,7 @@ def seed_campus_data(conn: sqlite3.Connection):
             ("303", "Monday", "12:00", "14:50", "SER 315 (SE 2024)", "Dr. Shirin N."),
             ("303", "Monday", "18:30", "21:00", "CSE 575 (M.S. SE)", "Dr. Rajan T."),
             ("304", "Monday", "08:00", "10:50", "TEM 230 (Int. Trade)", "Muhammad Yusuf M."),
-            ("304", "Monday", "12:00", "14:50", "TGM 312 (Int. Trade)", "Muhammad Yusuf M."),
+            ("304", "Monday", "12:00", "14:50", "TGM 312 (Int. Trade 2024)", "Muhammad Yusuf M."),
             ("401", "Monday", "08:00", "10:50", "ECN 212 (BA Sec B)", "Dr. James"),
             ("401", "Monday", "12:00", "14:50", "SOS 110 (Bus & Tech)", "Dr. James"),
             ("402", "Monday", "08:00", "10:50", "PHY 121 (SE 2025)", "Dr. Daniyarbek R."),
@@ -582,7 +589,7 @@ def seed_campus_data(conn: sqlite3.Connection):
             ("303", "Tuesday", "12:00", "14:50", "CIS 105 (Sec 7)", "Nilufar Nosirjonova"),
             ("304", "Tuesday", "11:00", "12:00", "AIL 101 (SE 2025)", "Dinora Gafurova"),
             ("401", "Tuesday", "08:00", "10:50", "FIS 201 (Data Sci)", "Akbarjon K."),
-            ("402", "Tuesday", "12:00", "14:50", "MGT 302 (Int. Trade)", "Muzaffar Aripkhodjaev"),
+            ("402", "Tuesday", "12:00", "14:50", "MGT 302 (Int. Trade 2024)", "Muzaffar Aripkhodjaev"),
             ("404", "Tuesday", "12:00", "14:50", "FIS 201 (BA Sec A)", "Akbarjon K."),
             ("501", "Tuesday", "08:00", "10:50", "FIS 201 (Int. Trade)", "Muzaffar Aripkhodjaev"),
             ("503", "Tuesday", "08:00", "10:50", "CIS 105 (Sec 1)", "Nilufar Nosirjonova"),
@@ -608,7 +615,7 @@ def seed_campus_data(conn: sqlite3.Connection):
             ("201", "Thursday", "12:00", "14:50", "MAT 267 (SE 2025)", "Mukhabbat K."),
             ("202", "Thursday", "12:00", "14:50", "COM 225 (Sec 3)", "Zarrina"),
             ("301", "Thursday", "12:00", "14:50", "AEC 101 (CS 2025)", "Mr. Khasan"),
-            ("302", "Thursday", "12:00", "14:50", "ECN 306 (Int. Trade)", "Dr. Khamidulla"),
+            ("302", "Thursday", "12:00", "14:50", "ECN 306 (Int. Trade 2024)", "Dr. Khamidulla"),
             ("303", "Thursday", "08:00", "10:50", "DAT 250 (Data Sci)", "Dr. Shirin"),
             ("304", "Thursday", "12:00", "14:50", "MAT 114 (Sec 11)", "Dr. Alisher"),
             ("401", "Thursday", "08:00", "10:50", "SOS 110 (BA Sec A)", "Khabibullo D."),
@@ -619,7 +626,7 @@ def seed_campus_data(conn: sqlite3.Connection):
             ("601", "Thursday", "08:00", "10:50", "ECN 211 (Int. Trade)", "Dr. Khamidulla"),
             # Friday
             ("301", "Friday", "08:00", "10:50", "COM 263 (Int. Trade)", "Dr. Nilufar Khakimova"),
-            ("202", "Friday", "08:00", "10:50", "TGM 310 (Int. Trade)", "Dr. Aisena"),
+            ("202", "Friday", "08:00", "10:50", "TGM 310 (Int. Trade 2024)", "Dr. Aisena"),
             ("302", "Friday", "10:00", "10:50", "AIL 101 (Ind. Eng)", "Dilafruz Ikramova"),
             ("304", "Friday", "08:00", "10:50", "AEC 101 (SE 2025)", "Max Olson"),
             ("402", "Friday", "08:00", "10:50", "PHY 121 (CS 2025)", "Dr. Daniyarbek R."),
