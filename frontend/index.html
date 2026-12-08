@@ -229,6 +229,10 @@
         const meData = await api('/api/me');
         appState.me = meData.user;
         appState.maxGroupSeats = meData.max_group_seats || 6;
+        appState.maxBookingHours = meData.max_booking_hours || 2;
+        appState.isNewYearClosed = Boolean(meData.is_new_year_closed);
+        appState.cohortCatalog = meData.cohort_catalog || [];
+        appState.myClasses = meData.my_classes || [];
         appState.notifications = meData.notifications || [];
         document.getElementById('notifDot').classList.toggle('hidden', appState.notifications.length === 0);
         document.getElementById('adminLinkBtn').classList.toggle('hidden', !appState.me.is_admin);
@@ -243,7 +247,7 @@
         if (appState.roomFilters.floor) q.set('floor', appState.roomFilters.floor);
 
         const [roomsRes, sessRes, bkRes] = await Promise.all([
-          api('/api/rooms?' + q.toString()),
+          api('/api/rooms?include_club_only=true&' + q.toString()),
           api('/api/sessions'),
           api('/api/my-bookings')
         ]);
@@ -329,9 +333,115 @@
       `);
     }
 
+    function renderMyClassesCard() {
+      const yr = appState.me?.study_year || '';
+      const coh = appState.me?.study_cohort || '';
+      const classes = appState.myClasses || [];
+      const todayDow = getWeekdayLabel(getTashkentNow().date);
+      const todays = classes.filter(c => c.day_of_week === todayDow);
+
+      if (!coh) {
+        return `
+          <div class="bg-amber-50 rounded-2xl border border-amber-200 p-3.5 shadow-sm flex items-center justify-between gap-3">
+            <div class="min-w-0">
+              <div class="text-xs font-extrabold text-amber-950">🎓 Find My Class Room</div>
+              <div class="text-[11px] text-amber-900 mt-0.5">Pick your Study Year &amp; Major/Cohort once to highlight your exact classrooms on the timetable.</div>
+            </div>
+            <button type="button" id="openStudyProfBtn" class="shrink-0 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold">Set Cohort</button>
+          </div>
+        `;
+      }
+      return `
+        <div class="bg-amber-50 rounded-2xl border border-amber-300 p-3.5 shadow-sm space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <div class="text-[10px] font-extrabold uppercase text-amber-800">🎓 My Classes &middot; ${esc(yr || 'AUT')} &middot; ${esc(coh)}</div>
+              <div class="text-xs font-bold text-amber-950">${todays.length ? `Today (${esc(todayDow)})` : `Weekly Schedule (${classes.length} classes)`}</div>
+            </div>
+            <button type="button" id="openStudyProfBtn" class="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 text-[10px] font-bold">Change</button>
+          </div>
+          ${(todays.length ? todays : classes).length === 0 ? `
+            <div class="text-[11px] text-amber-900">No scheduled Fall classes remaining for ${esc(coh)}.</div>
+          ` : `
+            <div class="space-y-1.5">
+              ${(todays.length ? todays : classes).map(c => `
+                <div class="p-2 rounded-xl bg-white border border-amber-200 flex items-center justify-between gap-2 text-xs">
+                  <div class="min-w-0">
+                    <div class="font-extrabold text-aut-ink truncate">${esc(c.course_title)}</div>
+                    <div class="text-[10px] text-neutral-600">${todays.length ? '' : esc(c.day_of_week.slice(0,3)) + ' · '}${esc(c.start_time)}–${esc(c.end_time)} &middot; ${esc(c.instructor)}</div>
+                  </div>
+                  <span class="shrink-0 px-2.5 py-1 rounded-lg bg-amber-400 text-neutral-950 font-extrabold text-[11px]">${esc(c.room_name)}</span>
+                </div>
+              `).join('')}
+            </div>
+          `}
+        </div>
+      `;
+    }
+
+    function openStudyProfileModal() {
+      const cat = appState.cohortCatalog || [];
+      const curYr = appState.me?.study_year || (cat[1]?.year || cat[0]?.year || '');
+      const curCoh = appState.me?.study_cohort || '';
+      const getCohortsFor = (yr) => (cat.find(x => x.year === yr) || cat[0] || { cohorts: [] }).cohorts;
+      const initCohorts = getCohortsFor(curYr);
+      openModal(`
+        <form id="studyProfForm" class="p-5 space-y-3.5 text-xs">
+          <div class="flex justify-between items-center">
+            <h2 class="text-base font-extrabold">🎓 My Study Year &amp; Cohort</h2>
+            <button type="button" onclick="closeModal()"><i data-lucide="x" class="w-5 h-5"></i></button>
+          </div>
+          <p class="text-neutral-600">Select your year and major/section so SpaceHub shows your exact classroom number on Home and highlights your classes in gold on the Timetable.</p>
+          <div>
+            <label class="block text-[10px] font-bold uppercase text-neutral-500 mb-1">1. Study Year</label>
+            <select id="spYear" class="w-full px-3 py-2 border border-neutral-300 rounded-xl bg-white font-semibold">
+              ${cat.map(x => `<option value="${esc(x.year)}" ${x.year === curYr ? 'selected' : ''}>${esc(x.year)}</option>`).join('')}
+            </select>
+          </div>
+          <div>
+            <label class="block text-[10px] font-bold uppercase text-neutral-500 mb-1">2. Major / Section</label>
+            <select id="spCohort" class="w-full px-3 py-2 border border-neutral-300 rounded-xl bg-white font-semibold">
+              ${initCohorts.map(c => `<option value="${esc(c)}" ${c === curCoh ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="flex gap-2">
+            <button type="submit" class="flex-1 py-2.5 rounded-xl bg-aut-maroon text-white font-bold">Save My Cohort</button>
+            ${curCoh ? `<button type="button" id="clearStudyProfBtn" class="px-3 py-2.5 rounded-xl border border-neutral-300 text-neutral-700 font-bold">Clear</button>` : ''}
+          </div>
+        </form>
+      `);
+      const yrSel = document.getElementById('spYear');
+      const cohSel = document.getElementById('spCohort');
+      yrSel.addEventListener('change', () => {
+        const list = getCohortsFor(yrSel.value);
+        cohSel.innerHTML = list.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+      });
+      document.getElementById('studyProfForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try {
+          await api('/api/me/study-profile', {
+            method: 'PATCH',
+            body: JSON.stringify({ study_year: yrSel.value, study_cohort: cohSel.value })
+          });
+          closeModal();
+          toast('Cohort saved! Your classes are now highlighted in gold.');
+          await refreshAll();
+        } catch (ex) { toast(ex.message, 'error'); }
+      });
+      const clr = document.getElementById('clearStudyProfBtn');
+      if (clr) clr.addEventListener('click', async () => {
+        try {
+          await api('/api/me/study-profile', { method: 'PATCH', body: JSON.stringify({ study_year: '', study_cohort: '' }) });
+          closeModal();
+          toast('Cohort cleared.', 'info');
+          await refreshAll();
+        } catch (ex) { toast(ex.message, 'error'); }
+      });
+    }
+
     function renderHome() {
       const firstName = (appState.me.full_name || 'Student').split(' ')[0];
-      const bookableRooms = appState.rooms.filter(r => r.status !== 'unavailable');
+      const bookableRooms = appState.rooms.filter(r => r.status !== 'unavailable' && r.student_bookable);
       const freeNow = bookableRooms.filter(r => r.status === 'available' || r.status === 'closing_soon');
       const compactRooms = appState.showAllHomeRooms ? bookableRooms : bookableRooms.slice(0, 6);
       const nextBk = appState.bookings.upcoming[0] || null;
@@ -340,6 +450,12 @@
       return `
         <div class="space-y-3.5">
           <div class="bg-white rounded-2xl border border-neutral-200 p-4 shadow-sm">
+            ${appState.isNewYearClosed ? `
+              <div class="mb-3 p-3.5 rounded-xl bg-gradient-to-r from-[#80003C] to-amber-700 text-white space-y-1">
+                <div class="text-sm font-extrabold">🎉 Happy New Year 2027!</div>
+                <div class="text-xs text-amber-100">Campus &amp; study rooms are closed <strong>Dec 30 – Jan 2</strong>. Regular study bookings resume automatically on <strong>January 3</strong>.</div>
+              </div>
+            ` : ''}
             <div class="text-[10px] font-bold text-aut-maroon uppercase tracking-wider">AUT Beshyogoch Campus</div>
             <h1 class="text-xl font-extrabold text-aut-ink mt-0.5">Hi, ${esc(firstName)}</h1>
             <p class="text-xs text-neutral-600 mt-0.5">Find an open seat, join a study session, or manage your bookings.</p>
@@ -360,6 +476,8 @@
               </button>
             </div>
           </div>
+
+          ${renderMyClassesCard()}
 
           <div class="bg-white rounded-2xl border border-neutral-200 p-3.5 shadow-sm space-y-2">
             <div class="flex items-center justify-between">
@@ -465,13 +583,20 @@
       const isToday = nowClock.date === appState.selectedDate;
       const isPastDay = appState.selectedDate < nowClock.date;
       const isClosedAfter9 = isToday && nowTotalMins >= 21 * 60;
-      const isDayClosed = isPastDay || isClosedAfter9;
+      const isNewYearDay = appState.selectedDate >= '2026-12-30' && appState.selectedDate <= '2027-01-02';
+      const isDayClosed = isPastDay || isClosedAfter9 || isNewYearDay;
       const tomorrowIso = nextDateIso(nowClock.date);
       const nowHour = isToday ? nowH : -1;
 
       const pillStyle = (ev) => {
         const s = ev.source || '';
-        if (s === 'class') return 'bg-aut-ink text-white';
+        if (s === 'class') {
+          const myCoh = appState.me?.study_cohort || '';
+          if (myCoh && (ev.title || '').includes('(' + myCoh + ')')) {
+            return 'bg-amber-400 text-neutral-950 ring-2 ring-amber-600 font-extrabold';
+          }
+          return 'bg-aut-ink text-white';
+        }
         if (s === 'session_quiet') return 'bg-aut-quiet text-white';
         if (s === 'session_collaboration') return 'bg-aut-maroon text-white';
         if (s === 'session_club_event' || s === 'club_event') return 'bg-amber-700 text-white';
@@ -517,7 +642,13 @@
               <button type="button" data-tt-day="${tomorrowIso}" class="px-4 py-2 rounded-xl bg-aut-maroon text-white text-xs font-bold">View Tomorrow (${esc(getWeekdayLabel(tomorrowIso))}) &rarr;</button>
             </div>
           ` : shown.length === 0 ? `<div class="p-6 text-center text-xs text-neutral-500">No rooms match your filter.</div>` : `
-            <div class="overflow-x-auto -mx-3 px-3 pb-1">
+            ${isNewYearDay ? `
+            <div class="mb-2 p-3 rounded-xl bg-gradient-to-r from-[#80003C] to-amber-700 text-white text-xs space-y-0.5">
+              <div class="font-extrabold">🎉 Happy New Year! Campus Closed (Dec 30 – Jan 2)</div>
+              <div class="text-[11px] text-amber-100">All campus rooms are closed for the New Year break and reopen normally on January 3.</div>
+            </div>
+          ` : ''}
+          <div class="overflow-x-auto -mx-3 px-3 pb-1">
               <table class="w-full border-collapse text-left" style="min-width: 980px;">
                 <thead>
                   <tr class="border-b border-neutral-200 bg-neutral-50 text-[10px] font-bold text-neutral-600">
@@ -1244,6 +1375,8 @@
         const [rid, s, e] = b.dataset.ttBook.split('|');
         openReserveModal(rid, s, e);
       }));
+      const spBtn = document.getElementById('openStudyProfBtn');
+      if (spBtn) spBtn.addEventListener('click', openStudyProfileModal);
       const helpBtn = document.getElementById('homeHelpBtn');
       if (helpBtn) helpBtn.addEventListener('click', openHelpModal);
       const toggleRoomsBtn = document.getElementById('toggleAllHomeRooms');
