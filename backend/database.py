@@ -480,6 +480,38 @@ def init_db(db_path: str = None, seed: bool = True):
             conn.rollback()
         except Exception:
             pass
+    # One-time migration: align existing room capacities with official AUT Beshyogoch floor plan
+    try:
+        cap_flag = conn.execute(
+            "SELECT value FROM platform_settings WHERE key = 'official_blueprint_capacities_v1'"
+        ).fetchone()
+        if not cap_flag:
+            official_caps = [
+                ("201", 60, "Lecture Classroom (60 seats)"),
+                ("202", 50, "Lecture Classroom (50 seats)"),
+                ("301", 50, "Quiet Study & Classroom"),
+                ("302", 50, "Business Collaboration Classroom"),
+                ("303", 40, "PC Lab (303A + 303B)"),
+                ("304", 50, "TEM 230 / Trade Classroom"),
+                ("401", 50, "Lecture Classroom (50 seats)"),
+                ("402", 50, "Physics & Study Classroom"),
+                ("403", 50, "PC Lab (403A + 403B)"),
+                ("404", 50, "Club & Collaboration Classroom"),
+                ("501", 50, "Club Event Classroom"),
+                ("503", 50, "PC Lab (503A + 503B)"),
+                ("601", 50, "Lecture & Club Classroom"),
+            ]
+            for rid, cap, rtype in official_caps:
+                conn.execute("UPDATE rooms SET capacity = ?, room_type = ? WHERE id = ?", (cap, rtype, rid))
+            conn.execute(
+                "INSERT OR REPLACE INTO platform_settings (key, value) VALUES ('official_blueprint_capacities_v1', 'true')"
+            )
+            conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
     # Ensure every room has a unique QR check-in token
     import secrets
     missing_qr = conn.execute("SELECT id FROM rooms WHERE qr_token IS NULL OR qr_token = ''").fetchall()
@@ -529,19 +561,19 @@ def seed_campus_data(conn: sqlite3.Connection):
 
         # 13 AUT Beshyogoch Campus Rooms
         rooms = [
-            ("201", "Room 201", "Beshyogoch Main Campus", 2, "Seminar Room", 24, "Whiteboard, Projector, Power Outlets"),
-            ("202", "Room 202", "Beshyogoch Main Campus", 2, "Lecture Room", 30, "Whiteboard, Projector, Wi-Fi"),
-            ("301", "Room 301", "Beshyogoch Main Campus", 3, "Quiet Study & Lecture Room", 28, "Quiet Zone, Whiteboard, Power Outlets"),
-            ("302", "Room 302", "Beshyogoch Main Campus", 3, "Business Collaboration Studio", 24, "Movable Tables, Whiteboard, Screen"),
-            ("303", "Room 303", "Beshyogoch Main Campus", 3, "Tech Lab", 24, "Workstations, Projector, Power Strips"),
-            ("304", "Room 304", "Beshyogoch Main Campus", 3, "TEM 230 / Trade Room", 28, "Whiteboard, Projector, Natural Light"),
-            ("401", "Room 401", "Beshyogoch Main Campus", 4, "Seminar Room", 30, "Whiteboard, Projector, AC"),
-            ("402", "Room 402", "Beshyogoch Main Campus", 4, "Physics & Study Room", 28, "Large Desks, Projector, Power Outlets"),
-            ("403", "Room 403", "Beshyogoch Main Campus", 4, "Digital & Seminar Room", 26, "Hybrid AV, Whiteboard, Wi-Fi"),
-            ("404", "Room 404", "Beshyogoch Main Campus", 4, "Club & Collaboration Room", 30, "Group Tables, Dual Whiteboards, Projector"),
-            ("501", "Room 501", "Beshyogoch Main Campus", 5, "Club Event Hall", 40, "Tiered Seating, Stage Mic, AV System"),
-            ("503", "Room 503", "Beshyogoch Main Campus", 5, "Quiet Computer Lab", 26, "Quiet Zone, Power Outlets, Projector"),
-            ("601", "Room 601", "Beshyogoch Main Campus", 6, "Main Auditorium & Club Hall", 45, "Large Hall, Projector, Sound System"),
+            ("201", "Room 201", "Beshyogoch Main Campus", 2, "Lecture Classroom (60 seats)", 60, "Whiteboard, Projector, Power Outlets"),
+            ("202", "Room 202", "Beshyogoch Main Campus", 2, "Lecture Classroom (50 seats)", 50, "Whiteboard, Projector, Wi-Fi"),
+            ("301", "Room 301", "Beshyogoch Main Campus", 3, "Quiet Study & Classroom", 50, "Quiet Zone, Whiteboard, Power Outlets"),
+            ("302", "Room 302", "Beshyogoch Main Campus", 3, "Business Collaboration Classroom", 50, "Movable Tables, Whiteboard, Screen"),
+            ("303", "Room 303", "Beshyogoch Main Campus", 3, "PC Lab (303A + 303B)", 40, "40 Workstations (20+20), Projector, Power Strips"),
+            ("304", "Room 304", "Beshyogoch Main Campus", 3, "TEM 230 / Trade Classroom", 50, "Whiteboard, Projector, Natural Light"),
+            ("401", "Room 401", "Beshyogoch Main Campus", 4, "Lecture Classroom (50 seats)", 50, "Whiteboard, Projector, AC"),
+            ("402", "Room 402", "Beshyogoch Main Campus", 4, "Physics & Study Classroom", 50, "Large Desks, Projector, Power Outlets"),
+            ("403", "Room 403", "Beshyogoch Main Campus", 4, "PC Lab (403A + 403B)", 50, "50 Workstations (25+25), Hybrid AV, Wi-Fi"),
+            ("404", "Room 404", "Beshyogoch Main Campus", 4, "Club & Collaboration Classroom", 50, "Group Tables, Dual Whiteboards, Projector"),
+            ("501", "Room 501", "Beshyogoch Main Campus", 5, "Club Event Classroom", 50, "Projector, Stage Mic, AV System"),
+            ("503", "Room 503", "Beshyogoch Main Campus", 5, "PC Lab (503A + 503B)", 50, "50 Workstations (25+25), Quiet Zone, Projector"),
+            ("601", "Room 601", "Beshyogoch Main Campus", 6, "Lecture & Club Classroom", 50, "Large Hall, Projector, Sound System"),
         ]
         conn.executemany(
             "INSERT INTO rooms (id, name, building, floor, room_type, capacity, amenities) VALUES (?, ?, ?, ?, ?, ?, ?)",
