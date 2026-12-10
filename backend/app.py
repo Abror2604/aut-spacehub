@@ -41,13 +41,24 @@ from .schemas import (
     UserStudyProfileUpdate,
 )
 
+from .config import ALLOWED_ORIGINS
+
 app = FastAPI(title="AUT SpaceHub API", version="2.0.0")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "X-Telegram-Init-Data", "X-Admin-Token", "X-Demo-Telegram-Id"],
 )
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=()")
+    return response
 
 
 def _live_bot_token() -> str:
@@ -419,11 +430,14 @@ def _broadcast_holiday_to_users(conn, holiday: Dict, broadcast_year: int) -> int
     chat_ids = [int(r["telegram_id"]) for r in rows if str(r["telegram_id"]).isdigit()]
     sent_cnt = 0
     for cid in chat_ids:
-        res = _tg_api_call("sendMessage", {
+        msg_payload = {
             "chat_id": cid,
             "text": holiday["message"],
             "parse_mode": "HTML",
-        })
+        }
+        if holiday.get("reply_markup"):
+            msg_payload["reply_markup"] = holiday["reply_markup"]
+        res = _tg_api_call("sendMessage", msg_payload)
         if res and res.get("ok"):
             sent_cnt += 1
         time.sleep(0.05)
@@ -459,6 +473,33 @@ def check_and_send_holiday_greetings(conn, now_iso_override: Optional[str] = Non
         if already:
             continue
         total_sent += _broadcast_holiday_to_users(conn, h, year)
+    # One-time scheduled support & share note: Wednesday, Dec 9, 2026 at 09:30 AM Tashkent
+    if today_str == "2026-12-09" and mins >= 9 * 60 + 30:
+        promo_key = "support_share_2026_12_09"
+        already_promo = conn.execute(
+            "SELECT id FROM holiday_broadcast_log WHERE holiday_key = ? AND broadcast_year = 2026",
+            (promo_key,),
+        ).fetchone()
+        if not already_promo:
+            promo = {
+                "key": promo_key,
+                "message": (
+                    "👋 <b>Hi from AUT SpaceHub!</b>\n\n"
+                    "Thanks for trying out <b>@aut_spacehub_bot</b> to check free classrooms and your daily class rooms at AUT!\n\n"
+                    "We're getting ready to make it official across campus — if you find it useful, sharing "
+                    "<b>@aut_spacehub_bot</b> with your classmates and AUT group chats would be a huge support for us. 🙌\n\n"
+                    "— <i>AUT SpaceHub Team</i>"
+                ),
+                "reply_markup": {
+                    "inline_keyboard": [
+                        [{
+                            "text": "📤 Share @aut_spacehub_bot with AUT Friends",
+                            "url": "https://t.me/share/url?url=https%3A%2F%2Ft.me%2Faut_spacehub_bot&text=Check%20out%20AUT%20SpaceHub%20%E2%80%94%20find%20free%20study%20rooms%20and%20your%20class%20rooms%20at%20AUT!",
+                        }]
+                    ]
+                },
+            }
+            total_sent += _broadcast_holiday_to_users(conn, promo, 2026)
     return total_sent
 
 
