@@ -2,16 +2,32 @@ import hashlib
 import hmac
 import json
 import os
+import time
 from typing import Dict, Optional
 from urllib.parse import parse_qsl
 from fastapi import Header, HTTPException
-from .config import BOT_TOKEN, DEMO_MODE
+from .config import INIT_DATA_MAX_AGE_SECONDS
 from .database import get_connection, now_tashkent_iso
 
 
-def verify_telegram_init_data(init_data: str, bot_token: str) -> Dict:
+def _active_bot_token() -> str:
+    return os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+
+
+def _is_demo_mode() -> bool:
+    raw = os.getenv("DEMO_MODE")
+    if raw is not None:
+        return raw.strip().lower() == "true"
+    return not bool(_active_bot_token())
+
+
+def verify_telegram_init_data(
+    init_data: str,
+    bot_token: str,
+    max_age_seconds: int = INIT_DATA_MAX_AGE_SECONDS,
+) -> Dict:
     """
-    Official Telegram Mini App initData HMAC-SHA256 verification.
+    Official Telegram Mini App initData HMAC-SHA256 verification + auth_date replay/expiry guard.
     https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app
     """
     if not init_data or not bot_token:
@@ -28,6 +44,17 @@ def verify_telegram_init_data(init_data: str, bot_token: str) -> Dict:
 
     if not hmac.compare_digest(computed_hash, received_hash):
         raise HTTPException(status_code=401, detail="Invalid Telegram initData signature.")
+
+    # Enforce auth_date freshness to block replayed/expired Telegram sessions
+    auth_date_raw = pairs.get("auth_date")
+    if not auth_date_raw or not str(auth_date_raw).isdigit():
+        raise HTTPException(status_code=401, detail="Invalid Telegram initData: missing auth_date.")
+    now_ts = int(time.time())
+    auth_ts = int(auth_date_raw)
+    if auth_ts > now_ts + 60:
+        raise HTTPException(status_code=401, detail="Invalid Telegram initData: auth_date is in the future.")
+    if max_age_seconds > 0 and (now_ts - auth_ts) > max_age_seconds:
+        raise HTTPException(status_code=401, detail="Telegram session expired. Please reopen SpaceHub from Telegram.")
 
     user_raw = pairs.get("user")
     if not user_raw:
@@ -139,10 +166,13 @@ def get_current_user(
     """
     conn = get_connection()
     try:
+        bot_token = _active_bot_token()
+        demo_mode = _is_demo_mode()
+
         if x_telegram_init_data:
-            if BOT_TOKEN:
-                tg_user = verify_telegram_init_data(x_telegram_init_data, BOT_TOKEN)
-            elif DEMO_MODE:
+            if bot_token:
+                tg_user = verify_telegram_init_data(x_telegram_init_data, bot_token)
+            elif demo_mode:
                 pairs = dict(parse_qsl(x_telegram_init_data, keep_blank_values=True))
                 user_raw = pairs.get("user")
                 if not user_raw:
@@ -162,7 +192,7 @@ def get_current_user(
                 tg_user.get("photo_url", ""),
             )
 
-        if DEMO_MODE and x_demo_telegram_id:
+        if demo_mode and x_demo_telegram_id:
             return resolve_user_from_db(conn, str(x_demo_telegram_id), f"AUT User {x_demo_telegram_id}", "")
 
         raise HTTPException(status_code=401, detail="Open SpaceHub from Telegram to authenticate.")
