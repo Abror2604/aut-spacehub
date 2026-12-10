@@ -1,23 +1,36 @@
-services:
-  api:
-    build: .
-    ports:
-      - "8000:8000"
-    env_file:
-      - .env
-    volumes:
-      - ./data:/app/data
-    environment:
-      - SPACEHUB_DB_PATH=/app/data/spacehub.db
+# AUT SpaceHub — Security & IT Self-Hosting Guide
 
-  bot:
-    build: .
-    command: ["python3", "bot/bot.py"]
-    env_file:
-      - .env
-    volumes:
-      - ./data:/app/data
-    environment:
-      - SPACEHUB_DB_PATH=/app/data/spacehub.db
-    depends_on:
-      - api
+Prepared for **AUT IT Department (Room 410–411, Beshyogoch Campus)**.
+
+## 1. Security Controls Implemented
+- **Cryptographic Telegram Authentication (`HMAC-SHA256`):** Every Mini App API request is verified server-side via `verify_telegram_init_data()` (`backend/auth.py`) using Telegram's official `WebAppData` HMAC-SHA256 specification (`hmac.compare_digest`).
+- **Session Expiry & Replay Protection (`auth_date`):** Signed Telegram sessions expire automatically after `INIT_DATA_MAX_AGE_SECONDS` (default **24 hours**) and reject future timestamps (>60s clock skew).
+- **Production Demo-Header Lockout:** When `TELEGRAM_BOT_TOKEN` is set (or `DEMO_MODE=false`), `X-Demo-Telegram-Id` fallback is completely disabled and returns `401 Unauthorized`.
+- **Strict CORS Allowlist:** Wildcard `"*"` is disabled. Only `ALLOWED_ORIGINS` (AUT SpaceHub domain + official Telegram WebApp origins `web.telegram.org`, `webk.telegram.org`, `webz.telegram.org`, `t.me`) are permitted.
+- **Security Headers:** `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, and `Permissions-Policy: geolocation=(), microphone=()`.
+- **Role-Based Access Control (RBAC):** Separate `student`, `club_leader` (admin-whitelisted `@username`), and `admin` (`ADMIN_TELEGRAM_IDS` + admin token) roles; students receive `403 Forbidden` on all admin endpoints.
+- **Data Minimization:** Stores zero passwords, passport/ID numbers, grades, emails, or phone numbers — only Telegram profile basics and room bookings. All SQL queries use parameterized statements.
+
+## 2. One-Command Self-Hosted Deployment (AUT Server / Uzbekistan Residency)
+1. Clone repository: `git clone https://github.com/Abror2604/aut-spacehub.git && cd aut-spacehub`
+2. Create `.env` from `.env.example` and set:
+   - `TELEGRAM_BOT_TOKEN=<token from @BotFather>`
+   - `MINI_APP_URL=https://spacehub.aut-edu.uz`
+   - `ALLOWED_ORIGINS=https://spacehub.aut-edu.uz,https://web.telegram.org,https://webk.telegram.org,https://webz.telegram.org,https://t.me`
+   - `ADMIN_TELEGRAM_IDS=<AUT IT & Student Affairs Telegram IDs>`
+   - `POSTGRES_PASSWORD=<strong random password>`
+   - `DEMO_MODE=false`
+3. Start PostgreSQL + FastAPI API + Telegram Bot:
+   ```bash
+   docker compose up -d --build
+   ```
+4. Place behind AUT's HTTPS reverse proxy (Nginx / Caddy / Cloudflare) pointing `https://spacehub.aut-edu.uz` → `127.0.0.1:8000`.
+
+## 3. Transferring `@aut_spacehub_bot` Ownership to AUT IT
+In Telegram `@BotFather`:
+1. Current owner opens `@BotFather` → `/mybots` → selects `@aut_spacehub_bot` → **Transfer Ownership**.
+2. Selects the official AUT IT Telegram account (requires 2FA enabled on both accounts).
+3. AUT IT rotates the bot token in `@BotFather` (`/revoke`) and updates `TELEGRAM_BOT_TOKEN` in `.env`.
+
+## 4. Bitrix24 Integration Readiness
+Our FastAPI backend can connect to AUT's **Bitrix24** via a scoped Bitrix24 Inbound Webhook (`calendar`, `task`, read-only `user`) for two-way room blocks, club approval workflows, and automatic staff directory sync.
