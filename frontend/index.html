@@ -162,6 +162,10 @@
       tab: ['home', 'rooms', 'map', 'sessions', 'bookings', 'club'].includes((window.location.hash || '').replace('#', '')) ? (window.location.hash || '').replace('#', '') : 'home',
       mapFloor: '2',
       mapZoom: 1.05,
+      mapSubTab: 'map',
+      dirSearch: '',
+      dirCat: 'all',
+      mapHighlightId: null,
       selectedDate: initialClock.date,
       selectedTime: initialClock.time,
       roomView: 'timetable',
@@ -1376,73 +1380,163 @@
     // Drawn faithfully from official AUT Beshyogoch architectural floor plans
     // =========================================================================
     const CAMPUS_MAP_FLOORS = [
-      { id: 'B', label: 'B', full: 'Basement', subtitle: 'Canteen, Recreation, Cinema & Game Club' },
-      { id: '1', label: '1F', full: '1st Floor', subtitle: 'Reception, Library & American Corner' },
-      { id: '2', label: '2F', full: '2nd Floor', subtitle: '60-Seat & 50-Seat Classrooms, Atrium & Student Services' },
-      { id: '3', label: '3F', full: '3rd Floor', subtitle: 'Classrooms, PC Lab 303A/B, SGA & Study Room' },
-      { id: '4', label: '4F', full: '4th Floor', subtitle: 'Classrooms, PC Lab 403A/B, Deans & IT Helpdesk' },
-      { id: '5', label: '5F', full: '5th Floor', subtitle: 'Classrooms, PC Lab 503A/B, Marketing, Finance & HR' },
-      { id: '6', label: '6F', full: '6th Floor', subtitle: 'Classrooms, PC Lab 603A/B, Rector & President Offices' }
+      { id: 'B', label: 'B', full: 'Ground Floor (Basement)', subtitle: 'Canteen, Recreation Zone, Cinema & Gaming Room' },
+      { id: '1', label: '1F', full: '1st Floor', subtitle: 'Reception, Parents Room, Library & American Corner' },
+      { id: '2', label: '2F', full: '2nd Floor', subtitle: 'Classrooms, AI Lab, Student Experience, Contract & Enrollment' },
+      { id: '3', label: '3F', full: '3rd Floor', subtitle: 'Classrooms, PC Lab 303, SGA, Academic Affairs & Registrar' },
+      { id: '4', label: '4F', full: '4th Floor', subtitle: 'Classrooms, PC Lab 403, Faculty Offices, IT Dept & Canvas' },
+      { id: '5', label: '5F', full: '5th Floor', subtitle: 'Classrooms, PC Lab 503, Call Center, Marketing, IR, Finance & HR' },
+      { id: '6', label: '6F', full: '6th Floor', subtitle: 'Classrooms, UZCARD Academy, IELTS, Rector & President Offices' }
     ];
 
-    // Official AUT directory for non-bookable offices, public places, and unscheduled rooms
-    const CAMPUS_POI = {
-      // Basement
-      'B1': { title: 'Canteen', kind: 'public', floor: 'Basement', desc: 'Main campus dining hall and cafe area.' },
-      'B2': { title: 'Recreation Room', kind: 'public', floor: 'Basement', desc: 'Student lounge and recreation space.' },
-      'B3': { title: 'Cinema Room', kind: 'public', floor: 'Basement', desc: 'Campus screening and movie room.' },
-      'B4': { title: 'Game Club', kind: 'public', floor: 'Basement', desc: 'Student gaming and club lounge.' },
+    // Complete Official AUT Campus Directory (from AUT-Campus-Directory-600dpi-corrected.png)
+    const CAMPUS_DIRECTORY = [
+      // Ground Floor (Basement)
+      { room: '1', floor: 'B', poiId: 'B1', name: 'Canteen', role: 'Campus Dining Hall', cat: 'public' },
+      { room: '2', floor: 'B', poiId: 'B2', name: 'Student Recreation Zone', role: 'Student Lounge', cat: 'public' },
+      { room: '3', floor: 'B', poiId: 'B3', name: 'Cinema Room', role: 'Campus Screening Room', cat: 'public' },
+      { room: '4', floor: 'B', poiId: 'B4', name: 'Gaming Room', role: 'Student Gaming Lounge', cat: 'public' },
       // 1st Floor
-      '101': { title: 'Receptionist', kind: 'office', floor: '1st Floor', desc: 'Main entrance reception and visitor desk.' },
-      '102': { title: 'Parent Meeting Room', kind: 'office', floor: '1st Floor', desc: 'Dedicated consultation room for parents and guests.' },
-      '103': { title: 'Recreation & Library', kind: 'public', floor: '1st Floor', desc: 'Open campus library, reading tables, and student recreation hall.' },
-      '104': { title: 'American Corner', kind: 'public', floor: '1st Floor', desc: 'American Corner resource center and event space.' },
-      '105': { title: 'American Corner (West)', kind: 'public', floor: '1st Floor', desc: 'American Corner reading and activity room.' },
+      { room: '101', floor: '1', poiId: '101', name: 'Receptionist', role: 'Main Entrance & Visitor Desk', cat: 'services' },
+      { room: '102', floor: '1', poiId: '102', name: 'Parents Meeting Room', role: 'Guest & Parent Consultation', cat: 'services' },
+      { room: '103', floor: '1', poiId: '103', name: 'Recreation & Library', role: 'Campus Library & Reading Hall', cat: 'public' },
+      { room: '104', floor: '1', poiId: '104', name: 'American Corner', role: 'Resource Center & Events', cat: 'public' },
+      { room: '105', floor: '1', poiId: '105', name: 'American Corner', role: 'West Reading & Activity Room', cat: 'public' },
       // 2nd Floor
-      '203': { title: 'Classroom 203 (50 seats)', kind: 'unscheduled', floor: '2nd Floor', desc: 'Official 50-seat classroom. Schedule not synced yet — please check the door.' },
-      '204': { title: 'Classroom 204 (60 seats)', kind: 'unscheduled', floor: '2nd Floor', desc: 'Official 60-seat classroom. Schedule not synced yet — please check the door.' },
-      '2F_ATRIUM': { title: '2nd Floor Central Atrium', kind: 'public', floor: '2nd Floor', desc: 'Open central lobby and student gathering space.' },
-      '205': { title: 'Room 205 · Student Experience', kind: 'office', floor: '2nd Floor', desc: 'Student Experience Manager & Student Experience Specialists.' },
-      '206': { title: 'Room 206 · Faculty Office', kind: 'office', floor: '2nd Floor', desc: 'Assistant Professor Rajan.' },
-      '207': { title: 'Room 207 · AI Lab', kind: 'office', floor: '2nd Floor', desc: 'Artificial Intelligence research and project lab.' },
-      '208': { title: 'Room 208 · Meeting / Design', kind: 'office', floor: '2nd Floor', desc: 'Instructional Designer & Assistants.' },
-      '209': { title: 'Room 209 · Medical Room', kind: 'office', floor: '2nd Floor', desc: 'Campus Medical Specialist & first aid.' },
-      '210': { title: 'Room 210 · Academic Affairs', kind: 'office', floor: '2nd Floor', desc: 'Academic Affairs & Admissions Office.' },
-      '211': { title: 'Room 211 · Registrar Office', kind: 'office', floor: '2nd Floor', desc: 'Registrar Officer, Contract Specialist & Student Records.' },
-      '212': { title: 'Room 212 · Enrollment', kind: 'office', floor: '2nd Floor', desc: 'Graduate Programs Manager & Enrollment Advisors.' },
+      { room: '201', floor: '2', poiId: '201', name: 'Room 201 · Classroom', role: '60 seats · Bookable in SpaceHub', cat: 'public', bookable: true },
+      { room: '202', floor: '2', poiId: '202', name: 'Room 202 · Classroom', role: '50 seats · Bookable in SpaceHub', cat: 'public', bookable: true },
+      { room: '203', floor: '2', poiId: '203', name: 'Room 203 · Computer Lab', role: 'Computer Lab (Schedule not synced)', cat: 'public' },
+      { room: '204', floor: '2', poiId: '204', name: 'Room 204 · Classroom', role: '60 seats (Schedule not synced)', cat: 'public' },
+      { room: '205', floor: '2', poiId: '205', name: 'Student Experience Office', role: 'Student Life, Clubs & Support', cat: 'services' },
+      { room: '206', floor: '2', poiId: '206', name: 'Dr. Rajan Prasad Tripathi', role: 'Faculty Office', cat: 'professors' },
+      { room: '207', floor: '2', poiId: '207', name: 'AI Innovation Lab', role: 'Artificial Intelligence Research Lab', cat: 'public' },
+      { room: '208', floor: '2', poiId: '208', name: 'Meeting Room (208)', role: 'Campus Meeting Room', cat: 'departments' },
+      { room: '209', floor: '2', poiId: '209', name: 'Medical Room', role: 'Campus Nurse & First Aid', cat: 'services' },
+      { room: '210', floor: '2', poiId: '210', name: 'Contract Department', role: 'Tuition Contracts & Agreements', cat: 'services' },
+      { room: '211', floor: '2', poiId: '211', name: 'Enrollment Advisors (211)', role: 'Admissions & Enrollment Support', cat: 'services' },
+      { room: '212', floor: '2', poiId: '212', name: 'Enrollment Advisors (212)', role: 'Admissions & Enrollment Support', cat: 'services' },
       // 3rd Floor
-      '305': { title: 'Room 305–307 · Lifelong Learning', kind: 'office', floor: '3rd Floor', desc: 'Director & Coordinators of Lifelong Learning.' },
-      '308': { title: 'Room 308 · SGA & ComLab', kind: 'office', floor: '3rd Floor', desc: 'Student Government Association (SGA) & Communication Lab.' },
-      '309': { title: 'Room 309–310 · Academic & ELC', kind: 'office', floor: '3rd Floor', desc: 'Director of English Learning & Academic Affairs.' },
-      '311': { title: 'Room 311 · Meeting Room (6)', kind: 'office', floor: '3rd Floor', desc: 'Small 6-seat faculty/staff meeting room.' },
-      '312': { title: 'Room 312 · Study Room', kind: 'public', floor: '3rd Floor', desc: 'Small dedicated study room on 3rd floor.' },
-      '313': { title: 'Room 313 · Registrar / Adjunct', kind: 'office', floor: '3rd Floor', desc: 'Adjunct faculty & administrative workspace.' },
-      '314': { title: 'Room 314–315 · Robotics & Faculty', kind: 'office', floor: '3rd Floor', desc: 'Robotics room and faculty offices.' },
+      { room: '301', floor: '3', poiId: '301', name: 'Room 301 · Classroom', role: '50 seats · Bookable in SpaceHub', cat: 'public', bookable: true },
+      { room: '302', floor: '3', poiId: '302', name: 'Room 302 · Classroom', role: '50 seats · Bookable in SpaceHub', cat: 'public', bookable: true },
+      { room: '303', floor: '3', poiId: '303', name: 'Room 303 · Computer Lab', role: '40 seats (303A/B) · Bookable in SpaceHub', cat: 'public', bookable: true },
+      { room: '304', floor: '3', poiId: '304', name: 'Room 304 · Classroom', role: '50 seats · Bookable in SpaceHub', cat: 'public', bookable: true },
+      { room: '305', floor: '3', poiId: '305', name: 'Lifelong Learning Coordinator', role: 'Lifelong Learning Office', cat: 'departments' },
+      { room: '306', floor: '3', poiId: '305', name: 'Maksim Kim', role: 'Lifelong Learning · Room 306', cat: 'departments' },
+      { room: '307', floor: '3', poiId: '305', name: 'Lifelong Learning Center', role: 'Continuing Education · Room 307', cat: 'departments' },
+      { room: '308', floor: '3', poiId: '308', name: 'SGA Team', role: 'Student Government Association', cat: 'services' },
+      { room: '309', floor: '3', poiId: '309', name: 'Dr. Adam Jones & Dr. Dennis Balint', role: 'Faculty Office', cat: 'professors' },
+      { room: '310', floor: '3', poiId: '310', name: 'Academic Affairs', role: 'Academic Policies & Advising', cat: 'services' },
+      { room: '311', floor: '3', poiId: '311', name: 'Meeting Room (311)', role: '3rd Floor Meeting Room', cat: 'departments' },
+      { room: '312', floor: '3', poiId: '312', name: 'Registrar Office', role: 'Transcripts, Schedules & Student Records', cat: 'services' },
       // 4th Floor
-      '405': { title: 'Room 405–407 · SoB Faculty', kind: 'office', floor: '4th Floor', desc: 'School of Business faculty offices.' },
-      '408': { title: 'Room 408–409 · Dean of Business', kind: 'office', floor: '4th Floor', desc: 'Dean of School of Business & Administrative Assistant.' },
-      '410': { title: 'Room 410–411 · IT Helpdesk & Manager', kind: 'office', floor: '4th Floor', desc: 'AUT IT Specialists, IT Helpdesk & IT Manager.' },
-      '412': { title: 'Room 412 · Meeting Room (6)', kind: 'office', floor: '4th Floor', desc: '6-seat meeting room on 4th floor.' },
-      '413': { title: 'Room 413–414 · Dean of Digital Tech', kind: 'office', floor: '4th Floor', desc: 'Dean & Faculty of School of Digital Technology.' },
-      '415': { title: 'Room 415–418 · Digital Learning & Faculty', kind: 'office', floor: '4th Floor', desc: 'Center of Digital Learning Innovation & SoDT Faculty.' },
+      { room: '401', floor: '4', poiId: '401', name: 'Room 401 · Classroom', role: '50 seats · Bookable in SpaceHub', cat: 'public', bookable: true },
+      { room: '402', floor: '4', poiId: '402', name: 'Room 402 · Classroom', role: '50 seats · Bookable in SpaceHub', cat: 'public', bookable: true },
+      { room: '403', floor: '4', poiId: '403', name: 'Room 403 · Computer Lab', role: '50 seats (403A/B) · Faculty/Grad Lab', cat: 'public', bookable: true },
+      { room: '404', floor: '4', poiId: '404', name: 'Room 404 · Classroom', role: '50 seats · Club & Study Room', cat: 'public', bookable: true },
+      { room: '405', floor: '4', poiId: '405', name: 'Zarrina Rakhimova', role: 'Assistant Professor of Practice', cat: 'professors' },
+      { room: '406', floor: '4', poiId: '406', name: 'Dr. Alisher Jalilov & Dr. Khamidulla Normuradov', role: 'Faculty Office', cat: 'professors' },
+      { room: '407', floor: '4', poiId: '407', name: 'Dr. James Jain', role: 'Assistant Professor', cat: 'professors' },
+      { room: '408', floor: '4', poiId: '408', name: 'Dr. Muhammad Nabeel', role: 'Vice Rector for Academic Affairs', cat: 'professors' },
+      { room: '409', floor: '4', poiId: '409', name: 'Prof. Khabibullo Dusnatov', role: 'Assistant to Dean', cat: 'professors' },
+      { room: '410', floor: '4', poiId: '410', name: 'IT Department', role: 'IT Helpdesk, Wi-Fi & Tech Support', cat: 'services' },
+      { room: '411', floor: '4', poiId: '410', name: 'Mr. Javokhir Azimov', role: 'Head of IT · Room 411', cat: 'services' },
+      { room: '412', floor: '4', poiId: '412', name: 'Meeting Room (412)', role: '4th Floor Meeting Room', cat: 'departments' },
+      { room: '413', floor: '4', poiId: '413', name: 'Dr. Mohamed Uvaze', role: 'Assistant Professor', cat: 'professors' },
+      { room: '414', floor: '4', poiId: '414', name: 'Instructional Design Office (Canvas)', role: 'Canvas LMS & Digital Learning Support', cat: 'services' },
+      { room: '416', floor: '4', poiId: '416', name: 'Prof. Mukhabbat Kurbanova', role: 'Assistant Professor', cat: 'professors' },
+      { room: '417', floor: '4', poiId: '417', name: 'Mr. Daniyarbek Razmukhamedov & Dr. Kubanych Takyrbashev', role: 'Faculty Office', cat: 'professors' },
+      { room: '418', floor: '4', poiId: '418', name: 'Dr. Shirin Noekah', role: 'Assistant Professor', cat: 'professors' },
       // 5th Floor
-      '502': { title: 'Classroom 502 (50 seats)', kind: 'unscheduled', floor: '5th Floor', desc: 'Official 50-seat classroom. Schedule not synced yet — please check the door.' },
-      '504': { title: 'Classroom 504 (50 seats)', kind: 'unscheduled', floor: '5th Floor', desc: 'Official 50-seat classroom. Schedule not synced yet — please check the door.' },
-      '505': { title: 'Room 505–506 · Call Center', kind: 'office', floor: '5th Floor', desc: 'AUT Admissions & Support Call Center.' },
-      '507': { title: 'Room 507–509 · Marketing & CRO', kind: 'office', floor: '5th Floor', desc: 'Marketing Team, Recruitment & Chief Revenue Officer.' },
-      '510': { title: 'Room 510–511 · OGE & Faculty', kind: 'office', floor: '5th Floor', desc: 'Office of Global Engagement & Faculty.' },
-      '512': { title: 'Room 512 · Meeting Room (8)', kind: 'office', floor: '5th Floor', desc: '8-seat conference and meeting room.' },
-      '513': { title: 'Room 513–515 · Accounting & Legal', kind: 'office', floor: '5th Floor', desc: 'Chief Accountant, Financial Reporting & Legal.' },
-      '516': { title: 'Room 516–518 · HR Department', kind: 'office', floor: '5th Floor', desc: 'Senior HR Manager, HR Specialists & Recruiters.' },
+      { room: '501', floor: '5', poiId: '501', name: 'Room 501 · Classroom', role: '50 seats · Club Event Classroom', cat: 'public', bookable: true },
+      { room: '502', floor: '5', poiId: '502', name: 'Room 502 · Classroom', role: '50 seats (Schedule not synced)', cat: 'public' },
+      { room: '503', floor: '5', poiId: '503', name: 'Room 503 · Computer Lab', role: '50 seats (503A/B) · Bookable in SpaceHub', cat: 'public', bookable: true },
+      { room: '504', floor: '5', poiId: '504', name: 'Room 504 · Classroom', role: '50 seats (Schedule not synced)', cat: 'public' },
+      { room: '505', floor: '5', poiId: '505', name: 'Call Center (505–506)', role: 'Admissions & Info Call Center', cat: 'departments' },
+      { room: '507', floor: '5', poiId: '507', name: 'Digital & Creative Department', role: 'Marketing & Creative Media', cat: 'departments' },
+      { room: '508', floor: '5', poiId: '507', name: 'Ms. Zarmina Ruzieva & Mr. Alex Roenko', role: 'Marketing & Digital · Room 508', cat: 'departments' },
+      { room: '509', floor: '5', poiId: '507', name: 'Mr. Aziz Khalilov', role: 'Chief Revenue Officer (CRO) · Room 509', cat: 'departments' },
+      { room: '510', floor: '5', poiId: '510', name: 'Dr. Aisena Ivanova', role: 'Director of International Relations & Cooperation', cat: 'professors' },
+      { room: '511', floor: '5', poiId: '510', name: 'International Relations & Cooperation Office', role: 'Exchange & Global Partnerships · Room 511', cat: 'services' },
+      { room: '512', floor: '5', poiId: '512', name: 'Meeting Room (512)', role: '5th Floor Meeting Room', cat: 'departments' },
+      { room: '513', floor: '5', poiId: '513', name: 'Ms. Gulnora Omonullayeva', role: 'Chief Accountant · Room 513', cat: 'departments' },
+      { room: '514', floor: '5', poiId: '513', name: 'Accounting Department (514–515)', role: 'Tuition Payments & Finance', cat: 'services' },
+      { room: '516', floor: '5', poiId: '516', name: 'Ms. Feruza Atakhanova', role: 'Senior HR Manager · Room 516', cat: 'departments' },
+      { room: '517', floor: '5', poiId: '516', name: 'HR Department', role: 'Human Resources · Room 517', cat: 'departments' },
+      { room: '518', floor: '5', poiId: '516', name: 'Ms. Khurshidakhon Shamsieva', role: 'Legal Counsel · Room 518', cat: 'departments' },
       // 6th Floor
-      '602': { title: 'Classroom 602 (50 seats)', kind: 'unscheduled', floor: '6th Floor', desc: 'Official 50-seat classroom. Schedule not synced yet — please check the door.' },
-      '603': { title: 'PC Lab 603A/B (50 seats)', kind: 'unscheduled', floor: '6th Floor', desc: 'Official PC Lab (25 + 25 seats). Schedule not synced yet — please check the door.' },
-      '604': { title: 'Classroom 604 (50 seats)', kind: 'unscheduled', floor: '6th Floor', desc: 'Official 50-seat classroom. Schedule not synced yet — please check the door.' },
-      '605': { title: 'Room 605–607 · COO / CFO / Procurement', kind: 'office', floor: '6th Floor', desc: 'Executive operations and finance leadership.' },
-      '608': { title: 'Room 608 · Executive Meeting Room (8)', kind: 'office', floor: '6th Floor', desc: '8-seat executive meeting room.' },
-      '609': { title: 'Room 609–611 · President & Executive Office', kind: 'office', floor: '6th Floor', desc: 'President/CEO, Executive Assistant & Advisor to Rector.' },
-      '612': { title: 'Room 612 · Rector Office', kind: 'office', floor: '6th Floor', desc: 'Office of the Rector, American University of Technology.' },
-      '613': { title: 'Room 613–615 · QA, Licensing & Faculty', kind: 'office', floor: '6th Floor', desc: 'Director for QA & Licensing, Faculty & Adjunct offices.' }
+      { room: '601', floor: '6', poiId: '601', name: 'Room 601 · Classroom', role: '50 seats · Bookable in SpaceHub', cat: 'public', bookable: true },
+      { room: '602', floor: '6', poiId: '602', name: 'UZCARD Academy · Skills Lab', role: 'Industry Skills & FinTech Lab', cat: 'public' },
+      { room: '603', floor: '6', poiId: '603', name: 'Room 603 · Computer Lab', role: '50 seats (603A/B · Schedule not synced)', cat: 'public' },
+      { room: '605', floor: '6', poiId: '605', name: 'British Council - IELTS (605–606)', role: 'Official IELTS Testing & Prep Center', cat: 'services' },
+      { room: '607', floor: '6', poiId: '607', name: 'Mr. Yakhyo Avazov', role: 'Chief Finance Officer (CFO)', cat: 'departments' },
+      { room: '608', floor: '6', poiId: '608', name: 'Meeting Room (608)', role: '6th Floor Executive Meeting Room', cat: 'departments' },
+      { room: '609', floor: '6', poiId: '609', name: 'Mr. Philippe Mondada', role: 'President · AUT', cat: 'departments' },
+      { room: '610', floor: '6', poiId: '609', name: 'Assistant to President and Rector', role: 'Executive Office · Room 610', cat: 'departments' },
+      { room: '611', floor: '6', poiId: '611', name: 'Prof. Dr. Victoria Fontan', role: 'Rector · AUT', cat: 'departments' },
+      { room: '612', floor: '6', poiId: '612', name: 'Dr. Yulduz Gaybullaeva', role: 'Director, Center for Quality Assurance & Licensing', cat: 'departments' },
+      { room: '613', floor: '6', poiId: '613', name: 'Dr. Nigora Abdullayeva', role: 'Advisor to Rector', cat: 'departments' },
+      { room: '614', floor: '6', poiId: '613', name: 'Mr. Amirulla Abdullaev', role: 'Chief Operating Officer (COO) · Room 614', cat: 'departments' }
+    ];
+
+    // POI lookup for map tap popups (synced to official corrected directory)
+    const CAMPUS_POI = {
+      'B1': { title: '1 · Canteen', kind: 'public', floor: 'Ground Floor (Basement)', desc: 'Main campus dining hall and cafe.' },
+      'B2': { title: '2 · Student Recreation Zone', kind: 'public', floor: 'Ground Floor (Basement)', desc: 'Open student lounge and recreation space.' },
+      'B3': { title: '3 · Cinema Room', kind: 'public', floor: 'Ground Floor (Basement)', desc: 'Campus movie and screening room.' },
+      'B4': { title: '4 · Gaming Room', kind: 'public', floor: 'Ground Floor (Basement)', desc: 'Student gaming lounge.' },
+      '101': { title: '101 · Receptionist', kind: 'office', floor: '1st Floor', desc: 'Main entrance reception and visitor desk.' },
+      '102': { title: '102 · Parents Meeting Room', kind: 'office', floor: '1st Floor', desc: 'Consultation room for parents and visitors.' },
+      '103': { title: '103 · Recreation & Library', kind: 'public', floor: '1st Floor', desc: 'Campus library, quiet reading tables, and student recreation hall.' },
+      '104': { title: '104 · American Corner', kind: 'public', floor: '1st Floor', desc: 'American Corner resource center and event space.' },
+      '105': { title: '105 · American Corner', kind: 'public', floor: '1st Floor', desc: 'American Corner west activity and reading room.' },
+      '203': { title: '203 · Computer Lab', kind: 'unscheduled', floor: '2nd Floor', desc: 'Campus Computer Lab. Schedule not synced yet — please check the door.' },
+      '204': { title: '204 · Classroom (60 seats)', kind: 'unscheduled', floor: '2nd Floor', desc: '60-seat classroom. Schedule not synced yet — please check the door.' },
+      '2F_ATRIUM': { title: '2nd Floor Central Atrium', kind: 'public', floor: '2nd Floor', desc: 'Open central lobby and student gathering space.' },
+      '205': { title: '205 · Student Experience Office', kind: 'office', floor: '2nd Floor', desc: 'Student life, clubs, events, and student support.' },
+      '206': { title: '206 · Dr. Rajan Prasad Tripathi', kind: 'office', floor: '2nd Floor', desc: 'Faculty office — Dr. Rajan Prasad Tripathi.' },
+      '207': { title: '207 · AI Innovation Lab', kind: 'public', floor: '2nd Floor', desc: 'Artificial Intelligence Innovation Lab.' },
+      '208': { title: '208 · Meeting Room', kind: 'office', floor: '2nd Floor', desc: '2nd floor meeting room.' },
+      '209': { title: '209 · Medical Room', kind: 'office', floor: '2nd Floor', desc: 'Campus nurse and first-aid room.' },
+      '210': { title: '210 · Contract Department', kind: 'office', floor: '2nd Floor', desc: 'Student tuition contracts and agreements.' },
+      '211': { title: '211 · Enrollment Advisors', kind: 'office', floor: '2nd Floor', desc: 'Admissions and enrollment advisors.' },
+      '212': { title: '212 · Enrollment Advisors', kind: 'office', floor: '2nd Floor', desc: 'Admissions and enrollment advisors.' },
+      '305': { title: '305–307 · Lifelong Learning Center', kind: 'office', floor: '3rd Floor', desc: '305: Lifelong Learning Coordinator · 306: Maksim Kim · 307: Lifelong Learning Center.' },
+      '308': { title: '308 · SGA Team', kind: 'office', floor: '3rd Floor', desc: 'Student Government Association (SGA) headquarters.' },
+      '309': { title: '309 · Dr. Adam Jones & Dr. Dennis Balint', kind: 'office', floor: '3rd Floor', desc: 'Faculty office — Dr. Adam Jones & Dr. Dennis Balint.' },
+      '310': { title: '310 · Academic Affairs', kind: 'office', floor: '3rd Floor', desc: 'Academic Affairs office.' },
+      '311': { title: '311 · Meeting Room', kind: 'office', floor: '3rd Floor', desc: '3rd floor meeting room.' },
+      '312': { title: '312 · Registrar Office', kind: 'office', floor: '3rd Floor', desc: 'Official Registrar Office — transcripts, course registration, and student records.' },
+      '313': { title: '313–316 · Upcoming Offices', kind: 'office', floor: '3rd Floor', desc: 'Rooms 313–316 — To be announced soon.' },
+      '405': { title: '405 · Zarrina Rakhimova', kind: 'office', floor: '4th Floor', desc: 'Assistant Professor of Practice.' },
+      '406': { title: '406 · Dr. Alisher Jalilov & Dr. Khamidulla Normuradov', kind: 'office', floor: '4th Floor', desc: 'Faculty office — Dr. Alisher Jalilov & Dr. Khamidulla Normuradov.' },
+      '407': { title: '407 · Dr. James Jain', kind: 'office', floor: '4th Floor', desc: 'Assistant Professor.' },
+      '408': { title: '408 · Dr. Muhammad Nabeel', kind: 'office', floor: '4th Floor', desc: 'Vice Rector for Academic Affairs.' },
+      '409': { title: '409 · Prof. Khabibullo Dusnatov', kind: 'office', floor: '4th Floor', desc: 'Assistant to Dean.' },
+      '410': { title: '410–411 · IT Department & Head of IT', kind: 'office', floor: '4th Floor', desc: '410: IT Department & Helpdesk · 411: Mr. Javokhir Azimov (Head of IT).' },
+      '412': { title: '412 · Meeting Room', kind: 'office', floor: '4th Floor', desc: '4th floor meeting room.' },
+      '413': { title: '413 · Dr. Mohamed Uvaze', kind: 'office', floor: '4th Floor', desc: 'Assistant Professor.' },
+      '414': { title: '414 · Instructional Design Office (Canvas)', kind: 'office', floor: '4th Floor', desc: 'Canvas LMS and Instructional Design support.' },
+      '416': { title: '416 · Prof. Mukhabbat Kurbanova', kind: 'office', floor: '4th Floor', desc: 'Assistant Professor.' },
+      '417': { title: '417 · Mr. Daniyarbek Razmukhamedov & Dr. Kubanych Takyrbashev', kind: 'office', floor: '4th Floor', desc: 'Faculty office.' },
+      '418': { title: '418 · Dr. Shirin Noekah', kind: 'office', floor: '4th Floor', desc: 'Assistant Professor.' },
+      '502': { title: '502 · Classroom (50 seats)', kind: 'unscheduled', floor: '5th Floor', desc: '50-seat classroom. Schedule not synced yet — please check the door.' },
+      '504': { title: '504 · Classroom (50 seats)', kind: 'unscheduled', floor: '5th Floor', desc: '50-seat classroom. Schedule not synced yet — please check the door.' },
+      '505': { title: '505–506 · Call Center', kind: 'office', floor: '5th Floor', desc: 'AUT Admissions & Info Call Center.' },
+      '507': { title: '507–509 · Digital, Creative & CRO', kind: 'office', floor: '5th Floor', desc: '507: Digital & Creative Dept · 508: Ms. Zarmina Ruzieva & Mr. Alex Roenko · 509: Mr. Aziz Khalilov (CRO).' },
+      '510': { title: '510–511 · International Relations Office', kind: 'office', floor: '5th Floor', desc: '510: Dr. Aisena Ivanova (Director) · 511: International Relations & Cooperation Office.' },
+      '512': { title: '512 · Meeting Room', kind: 'office', floor: '5th Floor', desc: '5th floor meeting room.' },
+      '513': { title: '513–515 · Accounting Department', kind: 'office', floor: '5th Floor', desc: '513: Ms. Gulnora Omonullayeva (Chief Accountant) · 514–515: Accounting Department.' },
+      '516': { title: '516–518 · HR Department & Legal', kind: 'office', floor: '5th Floor', desc: '516: Ms. Feruza Atakhanova (Senior HR Manager) · 517: HR Dept · 518: Ms. Khurshidakhon Shamsieva (Legal Counsel).' },
+      '602': { title: '602 · UZCARD Academy (Skills Lab)', kind: 'public', floor: '6th Floor', desc: 'UZCARD Academy Skills Lab.' },
+      '603': { title: '603 · Computer Lab (50 seats)', kind: 'unscheduled', floor: '6th Floor', desc: 'PC Lab 603A/B. Schedule not synced yet — please check the door.' },
+      '604': { title: '604 · Classroom (50 seats)', kind: 'unscheduled', floor: '6th Floor', desc: '50-seat classroom. Schedule not synced yet — please check the door.' },
+      '605': { title: '605–606 · British Council - IELTS', kind: 'office', floor: '6th Floor', desc: 'Official British Council IELTS center (Rooms 605 & 606).' },
+      '607': { title: '607 · Mr. Yakhyo Avazov (CFO)', kind: 'office', floor: '6th Floor', desc: 'Chief Finance Officer (CFO).' },
+      '608': { title: '608 · Meeting Room', kind: 'office', floor: '6th Floor', desc: '6th floor executive meeting room.' },
+      '609': { title: '609–610 · President Office', kind: 'office', floor: '6th Floor', desc: '609: Mr. Philippe Mondada (President) · 610: Assistant to President and Rector.' },
+      '611': { title: '611 · Prof. Dr. Victoria Fontan (Rector)', kind: 'office', floor: '6th Floor', desc: 'Office of the Rector — Prof. Dr. Victoria Fontan.' },
+      '612': { title: '612 · Dr. Yulduz Gaybullaeva', kind: 'office', floor: '6th Floor', desc: 'Director, Center for Quality Assurance and Licensing.' },
+      '613': { title: '613–614 · Advisor to Rector & COO', kind: 'office', floor: '6th Floor', desc: '613: Dr. Nigora Abdullayeva (Advisor to Rector) · 614: Mr. Amirulla Abdullaev (COO).' }
     };
 
     function getMapRoomVisual(roomId) {
@@ -1474,7 +1568,7 @@
       if (!p) return;
       const badgeColor = p.kind === 'public' ? 'bg-rose-50 text-rose-800 border-rose-200'
         : (p.kind === 'unscheduled' ? 'bg-slate-100 text-slate-700 border-slate-300' : 'bg-neutral-100 text-neutral-700 border-neutral-200');
-      const badgeLabel = p.kind === 'public' ? 'Public Space'
+      const badgeLabel = p.kind === 'public' ? 'Public Space / Lab'
         : (p.kind === 'unscheduled' ? 'Schedule Not Synced Yet' : 'Campus Office');
       openModal(`
         <div class="p-5 space-y-3 text-xs">
@@ -1502,6 +1596,7 @@
       const myRoomsToday = new Set(
         ((appState.me && appState.me.my_classes) || []).map(c => c.room_id)
       );
+      const hiId = appState.mapHighlightId;
       const svgStyle = widthPx ? `style="width:${widthPx}px;min-width:${widthPx}px;height:auto;"` : `class="w-full h-auto select-none"`;
       const svgClass = widthPx ? `class="block select-none"` : `class="w-full h-auto select-none"`;
 
@@ -1509,29 +1604,34 @@
         const v = getMapRoomVisual(roomId);
         const isLive = !!v.room;
         const isMine = myRoomsToday.has(roomId);
+        const isHi = hiId === roomId;
         const attr = isLive ? `data-map-room="${roomId}"` : `data-map-poi="${roomId}"`;
-        const strokeCol = isMine ? '#D97706' : v.stroke;
-        const strokeW = isMine ? '3' : '2';
+        const fillCol = isHi ? '#FEF08A' : v.fill;
+        const strokeCol = isHi ? '#B45309' : (isMine ? '#D97706' : v.stroke);
+        const strokeW = isHi ? '3.5' : (isMine ? '3' : '2');
         return `
           <g ${attr} class="cursor-pointer transition-opacity hover:opacity-85">
-            <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${v.fill}" stroke="${strokeCol}" stroke-width="${strokeW}" ${v.dash ? `stroke-dasharray="${v.dash}"` : ''} />
+            <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${fillCol}" stroke="${strokeCol}" stroke-width="${strokeW}" ${v.dash && !isHi ? `stroke-dasharray="${v.dash}"` : ''} />
             ${isLab ? `<line x1="${x + w/2}" y1="${y + 4}" x2="${x + w/2}" y2="${y + h - 4}" stroke="${v.stroke}" stroke-width="1.2" stroke-dasharray="3,2" opacity="0.5" />` : ''}
             <text x="${x + w/2}" y="${y + (h > 62 ? 25 : 22)}" text-anchor="middle" font-size="15.5" font-weight="800" fill="${v.text}">${esc(label)}</text>
             <text x="${x + w/2}" y="${y + (h > 62 ? 43 : 39)}" text-anchor="middle" font-size="11" font-weight="700" fill="${v.text}" opacity="0.88">${esc(capText)}</text>
             <text x="${x + w/2}" y="${y + (h > 62 ? 60 : 55)}" text-anchor="middle" font-size="10.5" font-weight="800" fill="${v.text}">${esc(v.badge)}</text>
-            ${isMine ? `<circle cx="${x + w - 10}" cy="${y + 10}" r="5" fill="#F59E0B" stroke="#FFFFFF" stroke-width="1.4" />` : ''}
+            ${isMine || isHi ? `<circle cx="${x + w - 10}" cy="${y + 10}" r="5.5" fill="#F59E0B" stroke="#FFFFFF" stroke-width="1.4" />` : ''}
           </g>
         `;
       };
       const poiNode = (poiId, x, y, w, h, line1, line2, kind) => {
-        const fill = kind === 'public' ? '#FFE4E6' : '#F8FAFC';
-        const stroke = kind === 'public' ? '#BE123C' : '#CBD5E1';
-        const txt = kind === 'public' ? '#881337' : '#334155';
+        const isHi = hiId === poiId;
+        const fill = isHi ? '#FEF08A' : (kind === 'public' ? '#FFE4E6' : '#F8FAFC');
+        const stroke = isHi ? '#B45309' : (kind === 'public' ? '#BE123C' : '#CBD5E1');
+        const strokeW = isHi ? '3.2' : '1.4';
+        const txt = isHi ? '#78350F' : (kind === 'public' ? '#881337' : '#334155');
         return `
           <g data-map-poi="${poiId}" class="cursor-pointer hover:opacity-85">
-            <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6" fill="${fill}" stroke="${stroke}" stroke-width="1.4" />
-            <text x="${x + w/2}" y="${y + (line2 ? h/2 - 2 : h/2 + 4)}" text-anchor="middle" font-size="${w < 68 ? 10 : 11}" font-weight="800" fill="${txt}">${esc(line1)}</text>
-            ${line2 ? `<text x="${x + w/2}" y="${y + h/2 + 11}" text-anchor="middle" font-size="9" font-weight="600" fill="${txt}" opacity="0.85">${esc(line2)}</text>` : ''}
+            <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6" fill="${fill}" stroke="${stroke}" stroke-width="${strokeW}" />
+            <text x="${x + w/2}" y="${y + (line2 ? h/2 - 2 : h/2 + 4)}" text-anchor="middle" font-size="${w < 54 ? 9 : (w < 68 ? 10 : 11)}" font-weight="800" fill="${txt}">${esc(line1)}</text>
+            ${line2 ? `<text x="${x + w/2}" y="${y + h/2 + 11}" text-anchor="middle" font-size="${w < 54 ? 7.8 : 8.8}" font-weight="600" fill="${txt}" opacity="0.88">${esc(line2)}</text>` : ''}
+            ${isHi ? `<circle cx="${x + w - 7}" cy="${y + 7}" r="4.5" fill="#D97706" stroke="#FFFFFF" stroke-width="1.2" />` : ''}
           </g>
         `;
       };
@@ -1542,23 +1642,21 @@
         </g>
       `;
 
-      // Basement SVG
       if (floorId === 'B') {
         return `
           <svg viewBox="0 0 640 195" ${svgClass} ${svgStyle}>
             <path d="M 18 40 L 290 16 L 622 40 L 604 166 L 290 144 L 36 166 Z" fill="#FFFFFF" stroke="#80003C" stroke-width="2" stroke-opacity="0.25" />
-            <text x="320" y="182" text-anchor="middle" font-size="10.5" font-weight="700" fill="#64748B">AUT Beshyogoch · Basement (Tap any space for info)</text>
+            <text x="320" y="182" text-anchor="middle" font-size="10.5" font-weight="700" fill="#64748B">AUT Beshyogoch · Ground Floor / Basement</text>
             ${stairsBox(40, 44, 46, 98, 'Utility')}
             ${poiNode('B1', 94, 34, 186, 108, '1 · CANTEEN', 'Main Campus Dining Hall', 'public')}
             ${poiNode('B2', 290, 32, 86, 102, '2 · Lounge', 'Recreation', 'public')}
             ${poiNode('B3', 384, 38, 86, 98, '3 · Cinema', 'Movie Room', 'public')}
-            ${poiNode('B4', 478, 44, 86, 94, '4 · Games', 'Game Club', 'public')}
+            ${poiNode('B4', 478, 44, 86, 94, '4 · Gaming', 'Gaming Room', 'public')}
             ${stairsBox(570, 50, 34, 88, 'Exit')}
           </svg>
         `;
       }
 
-      // 1st Floor SVG
       if (floorId === '1') {
         return `
           <svg viewBox="0 0 640 210" ${svgClass} ${svgStyle}>
@@ -1577,7 +1675,6 @@
         `;
       }
 
-      // 2nd Floor SVG
       if (floorId === '2') {
         return `
           <svg viewBox="0 0 640 238" ${svgClass} ${svgStyle}>
@@ -1587,60 +1684,69 @@
             ${stairsBox(124, 34, 34, 66, 'Stairs')}
             ${roomNode('202', 164, 24, 106, 72, '202', '50 seats', false)}
             ${poiNode('2F_ATRIUM', 276, 20, 88, 86, 'ATRIUM', 'Public Lobby', 'public')}
-            ${roomNode('203', 370, 24, 106, 72, '203', '50 seats', false)}
+            ${roomNode('203', 370, 24, 106, 72, '203', 'Computer Lab', false)}
             ${stairsBox(482, 34, 34, 66, 'Stairs')}
             ${roomNode('204', 522, 36, 92, 74, '204', '60 seats', false)}
-            ${poiNode('212', 64, 134, 62, 50, '212', 'Enroll.', 'office')}
-            ${poiNode('211', 130, 132, 66, 50, '211', 'Registrar', 'office')}
-            ${poiNode('210', 200, 130, 68, 50, '210', 'Acad. Aff.', 'office')}
-            ${poiNode('209', 272, 128, 54, 48, '209', 'Medical', 'office')}
-            ${poiNode('208', 332, 128, 58, 48, '208', 'Meeting', 'office')}
-            ${poiNode('207', 394, 130, 56, 50, '207', 'AI Lab', 'office')}
-            ${poiNode('206', 454, 132, 54, 50, '206', 'Faculty', 'office')}
-            ${poiNode('205', 512, 134, 68, 50, '205', 'Student Exp', 'office')}
-            <text x="320" y="224" text-anchor="middle" font-size="10.5" font-weight="700" fill="#64748B">Tap any classroom to view schedule &amp; book</text>
+            ${poiNode('212', 58, 134, 64, 50, '212', 'Enroll.', 'office')}
+            ${poiNode('211', 126, 132, 64, 50, '211', 'Enroll.', 'office')}
+            ${poiNode('210', 194, 130, 68, 50, '210', 'Contract', 'office')}
+            ${poiNode('209', 266, 128, 58, 48, '209', 'Medical', 'office')}
+            ${poiNode('208', 328, 128, 58, 48, '208', 'Meeting', 'office')}
+            ${poiNode('207', 390, 130, 62, 50, '207', 'AI Lab', 'public')}
+            ${poiNode('206', 456, 132, 60, 50, '206', 'Dr. Rajan', 'office')}
+            ${poiNode('205', 520, 134, 66, 50, '205', 'Student Exp', 'office')}
+            <text x="320" y="224" text-anchor="middle" font-size="10.5" font-weight="700" fill="#64748B">Tap any classroom to book · Tap any office to see who is inside</text>
           </svg>
         `;
       }
 
-      // Floors 3, 4, 5, 6
       const f = floorId;
       const labSeats = f === '3' ? '40 seats (20+20)' : '50 seats (25+25)';
       const officeStrips = {
         '3': [
-          ['314', 58, 134, 78, 50, '314–315', 'Robotics', 'office'],
-          ['313', 140, 132, 68, 50, '313', 'Adjunct', 'office'],
-          ['312', 212, 130, 64, 50, '312', 'Study Rm', 'public'],
-          ['311', 280, 128, 68, 50, '311', 'Meeting', 'office'],
-          ['309', 352, 128, 72, 50, '309–310', 'ELC/Acad', 'office'],
-          ['308', 428, 130, 72, 50, '308', 'SGA/Lab', 'office'],
-          ['305', 504, 134, 78, 50, '305–307', 'LLL Dept', 'office']
+          ['313', 56, 134, 72, 50, '313–316', 'TBA', 'office'],
+          ['312', 132, 132, 78, 50, '312', 'Registrar', 'office'],
+          ['311', 214, 130, 64, 50, '311', 'Meeting', 'office'],
+          ['310', 282, 128, 76, 50, '310', 'Acad. Aff.', 'office'],
+          ['309', 362, 128, 76, 50, '309', 'Dr. Jones/B.', 'office'],
+          ['308', 442, 130, 64, 50, '308', 'SGA Team', 'office'],
+          ['305', 510, 134, 76, 50, '305–307', 'LLL Center', 'office']
         ],
         '4': [
-          ['415', 58, 134, 86, 50, '415–418', 'Digital/Fac', 'office'],
-          ['413', 148, 131, 80, 50, '413–414', 'Dean SoDT', 'office'],
-          ['412', 232, 129, 72, 50, '412', 'Meeting', 'office'],
-          ['410', 308, 129, 86, 50, '410–411', 'IT Helpdesk', 'office'],
-          ['408', 398, 131, 88, 50, '408–409', 'Dean SoB', 'office'],
-          ['405', 490, 134, 92, 50, '405–407', 'SoB Faculty', 'office']
+          ['418', 38, 136, 48, 50, '418', 'Shirin', 'office'],
+          ['417', 89, 134, 48, 50, '417', 'Daniyar', 'office'],
+          ['416', 140, 132, 48, 50, '416', 'Mukhab.', 'office'],
+          ['414', 191, 130, 52, 50, '414', 'Canvas', 'office'],
+          ['413', 246, 129, 46, 50, '413', 'Uvaze', 'office'],
+          ['412', 295, 128, 44, 50, '412', 'Meet.', 'office'],
+          ['410', 342, 128, 58, 50, '410–411', 'IT Dept', 'office'],
+          ['409', 403, 130, 48, 50, '409', 'Khabib.', 'office'],
+          ['408', 454, 132, 48, 50, '408', 'Nabeel', 'office'],
+          ['407', 505, 134, 46, 50, '407', 'James', 'office'],
+          ['406', 554, 136, 48, 50, '405–406', 'Zarr/Alish', 'office']
         ],
         '5': [
-          ['516', 58, 134, 82, 50, '516–518', 'HR Dept', 'office'],
-          ['513', 144, 131, 84, 50, '513–515', 'Accounting', 'office'],
-          ['512', 232, 129, 72, 50, '512', 'Meeting', 'office'],
-          ['510', 308, 129, 78, 50, '510–511', 'OGE / Fac', 'office'],
-          ['507', 390, 131, 96, 50, '507–509', 'Marketing', 'office'],
-          ['505', 490, 134, 92, 50, '505–506', 'Call Center', 'office']
+          ['516', 56, 134, 84, 50, '516–518', 'HR & Legal', 'office'],
+          ['513', 144, 131, 86, 50, '513–515', 'Accounting', 'office'],
+          ['512', 234, 129, 68, 50, '512', 'Meeting', 'office'],
+          ['510', 306, 129, 92, 50, '510–511', 'Intl Rel / Aisena', 'office'],
+          ['507', 402, 131, 96, 50, '507–509', 'Digital & CRO', 'office'],
+          ['505', 502, 134, 84, 50, '505–506', 'Call Center', 'office']
         ],
         '6': [
-          ['613', 58, 134, 92, 50, '613–615', 'QA & Faculty', 'office'],
-          ['612', 154, 131, 78, 50, '612', 'Rector', 'office'],
-          ['609', 236, 129, 102, 50, '609–611', 'President/CEO', 'office'],
-          ['608', 342, 129, 84, 50, '608', 'Meeting', 'office'],
-          ['605', 430, 133, 150, 50, '605–607', 'COO · CFO · Proc.', 'office']
+          ['613', 54, 134, 88, 50, '613–614', 'Advisor / COO', 'office'],
+          ['612', 146, 131, 74, 50, '612', 'QA & Lic.', 'office'],
+          ['611', 224, 129, 76, 50, '611', 'Rector', 'office'],
+          ['609', 304, 129, 86, 50, '609–610', 'President', 'office'],
+          ['608', 394, 131, 56, 50, '608', 'Meet.', 'office'],
+          ['607', 454, 132, 54, 50, '607', 'CFO', 'office'],
+          ['605', 512, 134, 78, 50, '605–606', 'IELTS', 'office']
         ]
       };
       const officesHtml = (officeStrips[f] || []).map(o => poiNode(...o)).join('');
+      const room602Node = f === '6'
+        ? poiNode('602', 162, 24, 114, 70, '602 · UZCARD', 'Academy Skills Lab', 'public')
+        : roomNode(f + '02', 162, 24, 114, 70, f + '02', '50 seats', false);
 
       return `
         <svg viewBox="0 0 640 238" ${svgClass} ${svgStyle}>
@@ -1648,13 +1754,13 @@
           <text x="320" y="119" text-anchor="middle" font-size="9.5" font-weight="700" fill="#94A3B8" letter-spacing="2">MAIN CORRIDOR · ${floorOrdinal(f)} FLOOR</text>
           ${roomNode(f + '01', 26, 36, 90, 72, f + '01', '50 seats', false)}
           ${stairsBox(122, 34, 34, 64, 'Stairs')}
-          ${roomNode(f + '02', 162, 24, 114, 70, f + '02', '50 seats', false)}
+          ${room602Node}
           ${stairsBox(282, 22, 28, 68, 'Lift')}
           ${roomNode(f + '03', 316, 22, 160, 72, f + '03A | ' + f + '03B', labSeats, true)}
           ${stairsBox(482, 34, 34, 64, 'Stairs')}
           ${roomNode(f + '04', 522, 36, 90, 72, f + '04', '50 seats', false)}
           ${officesHtml}
-          <text x="320" y="224" text-anchor="middle" font-size="10.5" font-weight="700" fill="#64748B">Tap any classroom to book · Dashed rooms have no synced schedule</text>
+          <text x="320" y="224" text-anchor="middle" font-size="10.5" font-weight="700" fill="#64748B">Tap any classroom to book · Tap any office to see faculty/department</text>
         </svg>
       `;
     }
@@ -1691,119 +1797,239 @@
       if (window.lucide) lucide.createIcons();
     }
 
-    function renderCampusMap() {
-      const fMeta = CAMPUS_MAP_FLOORS.find(x => x.id === appState.mapFloor) || CAMPUS_MAP_FLOORS[2];
-      const floorRooms = appState.rooms.filter(r => String(r.floor) === String(appState.mapFloor));
-      const svgWidth = appState.mapZoom === 0 ? 0 : Math.round(640 * appState.mapZoom);
+    function renderDirectoryView() {
+      const q = (appState.dirSearch || '').trim().toLowerCase();
+      const cat = appState.dirCat || 'all';
+      const cats = [
+        { id: 'all', label: 'All' },
+        { id: 'professors', label: 'Professors' },
+        { id: 'services', label: 'Student Services' },
+        { id: 'departments', label: 'Departments' },
+        { id: 'public', label: 'Labs & Public' }
+      ];
+      const matches = CAMPUS_DIRECTORY.filter(item => {
+        if (cat !== 'all' && item.cat !== cat) return false;
+        if (!q) return true;
+        return (`${item.room} ${item.name} ${item.role} floor ${item.floor}`).toLowerCase().includes(q);
+      });
+      const floorLabel = (f) => f === 'B' ? 'Ground Floor' : `${f}F`;
+      const catBadge = (c) => {
+        if (c === 'professors') return '<span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 text-[9px] font-bold">Faculty</span>';
+        if (c === 'services') return '<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 text-[9px] font-bold">Service</span>';
+        if (c === 'public') return '<span class="px-1.5 py-0.5 rounded bg-rose-50 text-rose-800 text-[9px] font-bold">Space/Lab</span>';
+        return '<span class="px-1.5 py-0.5 rounded bg-neutral-100 text-neutral-700 text-[9px] font-bold">Dept</span>';
+      };
 
       return `
         <div class="space-y-3">
-          <div class="flex items-center justify-between">
-            <div>
-              <h1 class="text-base font-extrabold text-aut-ink">Interactive Campus Map</h1>
-              <p class="text-[11px] text-neutral-500">AUT Beshyogoch · Tap any classroom to book</p>
+          <!-- Search Box -->
+          <div class="bg-white rounded-2xl border border-neutral-200 p-3 space-y-2.5">
+            <div class="relative">
+              <i data-lucide="search" class="w-4 h-4 text-neutral-400 absolute left-3 top-2.5"></i>
+              <input id="dirSearchInput" type="text" value="${esc(appState.dirSearch)}" placeholder="Search professor, IT, Registrar, IELTS, room..." class="w-full pl-9 pr-8 py-2 text-xs border border-neutral-300 rounded-xl focus:outline-none focus:border-aut-maroon" />
+              ${appState.dirSearch ? `<button type="button" id="dirSearchClear" class="absolute right-2.5 top-2 text-neutral-400 hover:text-neutral-700 text-xs font-bold">✕</button>` : ''}
             </div>
-            <button type="button" id="mapRefreshBtn" class="px-2.5 py-1.5 rounded-xl bg-white border border-neutral-200 text-[11px] font-bold text-aut-maroon flex items-center gap-1">
-              <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Sync
-            </button>
-          </div>
-
-          <!-- Date & Time Sync -->
-          <div class="bg-white rounded-2xl border border-neutral-200 p-3 grid grid-cols-2 gap-2 text-xs">
-            <div>
-              <label class="block text-[10px] font-bold uppercase text-neutral-500 mb-1">${t('date')}</label>
-              <input id="mapDateInput" type="date" value="${appState.selectedDate}" class="w-full px-2.5 py-1.5 border border-neutral-300 rounded-xl font-semibold" />
-            </div>
-            <div>
-              <label class="block text-[10px] font-bold uppercase text-neutral-500 mb-1">${t('time_tash')}</label>
-              <input id="mapTimeInput" type="time" value="${appState.selectedTime}" class="w-full px-2.5 py-1.5 border border-neutral-300 rounded-xl font-semibold" />
+            <div class="flex flex-wrap gap-1.5">
+              ${cats.map(c => `
+                <button type="button" data-dir-cat="${c.id}" class="px-2.5 py-1 rounded-full text-[11px] font-bold transition ${cat === c.id ? 'bg-aut-maroon text-white' : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'}">${c.label}</button>
+              `).join('')}
             </div>
           </div>
 
-          <!-- Floor Switcher -->
-          <div class="grid grid-cols-7 gap-1 bg-white p-1.5 rounded-2xl border border-neutral-200">
-            ${CAMPUS_MAP_FLOORS.map(fl => {
-              const active = appState.mapFloor === fl.id;
-              const freeCnt = appState.rooms.filter(r => String(r.floor) === fl.id && (r.status === 'available' || r.status === 'upcoming')).length;
-              return `
-                <button type="button" data-map-floor="${fl.id}" class="relative py-2 rounded-xl text-xs font-extrabold transition ${active ? 'bg-aut-maroon text-white shadow-sm' : 'text-neutral-600 hover:bg-neutral-100'}">
-                  ${fl.label}
-                  ${freeCnt > 0 ? `<span class="absolute top-1 right-1 w-1.5 h-1.5 rounded-full ${active ? 'bg-emerald-300' : 'bg-emerald-500'}"></span>` : ''}
-                </button>
-              `;
-            }).join('')}
-          </div>
+          <div class="text-[11px] font-bold text-neutral-500 px-1">${matches.length} location${matches.length === 1 ? '' : 's'} found · Official AUT Directory</div>
 
-          <!-- Floor Blueprint Card -->
-          <div class="bg-white rounded-2xl border border-neutral-200 p-3 space-y-2.5 shadow-sm">
-            <div class="flex items-start justify-between gap-2">
-              <div>
-                <div class="text-xs font-extrabold text-aut-ink">${esc(fMeta.full)}</div>
-                <div class="text-[10px] text-neutral-500">${esc(fMeta.subtitle)}</div>
-              </div>
-              <div class="flex items-center gap-1 shrink-0">
-                <button type="button" id="mapZoomFitBtn" class="px-2 py-1 rounded-lg text-[10px] font-bold border ${appState.mapZoom === 0 ? 'bg-aut-maroon text-white border-aut-maroon' : 'bg-neutral-50 text-neutral-700 border-neutral-200'}">Fit</button>
-                <button type="button" id="mapZoomOutBtn" class="px-2 py-1 rounded-lg text-[11px] font-extrabold bg-neutral-50 text-neutral-700 border border-neutral-200">−</button>
-                <button type="button" id="mapZoomInBtn" class="px-2 py-1 rounded-lg text-[11px] font-extrabold bg-neutral-50 text-neutral-700 border border-neutral-200">+</button>
-                <button type="button" id="mapExpandBtn" class="px-2 py-1 rounded-lg text-[10px] font-bold bg-aut-maroonTint text-aut-maroon border border-aut-maroon/20">⛶ Big</button>
-              </div>
-            </div>
-
-            <div class="bg-neutral-50 rounded-xl border border-neutral-200 p-2 overflow-x-auto" style="-webkit-overflow-scrolling:touch;">
-              ${renderFloorSvg(appState.mapFloor, svgWidth)}
-            </div>
-            ${svgWidth > 0 ? `<div class="text-[10px] text-neutral-500 text-center font-medium">↔ Swipe map left/right to see all rooms · Tap any room to book</div>` : ''}
-
-            <!-- Color Legend -->
-            <div class="flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-neutral-600 pt-1">
-              <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-emerald-200 border border-emerald-700 inline-block"></span>Free</span>
-              <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-amber-200 border border-amber-700 inline-block"></span>Ending Soon</span>
-              <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-rose-200 border border-rose-800 inline-block"></span>Class / Busy</span>
-              <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-purple-200 border border-purple-700 inline-block"></span>Club / Restricted</span>
-              <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-slate-100 border border-dashed border-slate-400 inline-block"></span>No Schedule</span>
-            </div>
-          </div>
-
-          <!-- Quick Book List for Selected Floor -->
-          ${floorRooms.length > 0 ? `
-            <div class="space-y-2">
-              <div class="text-[11px] font-extrabold uppercase tracking-wide text-neutral-500 px-1">Bookable Rooms on ${esc(fMeta.full)}</div>
-              ${floorRooms.map(r => {
-                const stBadge = r.status === 'available'
-                  ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">Free${r.free_until ? ` until ${r.free_until}` : ''}</span>`
-                  : r.status === 'upcoming'
-                  ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">Free until ${r.free_until}</span>`
-                  : r.access_mode === 'unavailable'
-                  ? `<span class="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 text-[10px] font-bold">Restricted</span>`
-                  : `<span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-bold">Occupied${r.next_available_start ? ` · Open ${r.next_available_start}` : ''}</span>`;
-                return `
-                  <div class="bg-white rounded-2xl border border-neutral-200 p-3 flex items-center justify-between gap-2">
-                    <div class="min-w-0 cursor-pointer" data-map-room="${r.room_id}">
-                      <div class="flex items-center gap-1.5 flex-wrap">
-                        <span class="font-extrabold text-sm text-aut-ink">${esc(r.name)}</span>
-                        ${stBadge}
-                      </div>
-                      <div class="text-[11px] text-neutral-500 mt-0.5">${esc(r.room_type)} &middot; ${r.available_seats}/${r.capacity} seats free</div>
-                    </div>
-                    <div class="flex items-center gap-1.5 shrink-0">
-                      <button type="button" data-map-room="${r.room_id}" class="px-2.5 py-1.5 rounded-xl bg-neutral-100 text-neutral-700 text-[11px] font-bold">Details</button>
-                      ${r.student_bookable && r.status !== 'unavailable' ? `<button type="button" data-map-book="${r.room_id}" class="px-3 py-1.5 rounded-xl bg-aut-maroon text-white text-[11px] font-bold">Book</button>` : ''}
-                    </div>
-                  </div>
-                `;
-              }).join('')}
+          ${matches.length === 0 ? `
+            <div class="bg-white rounded-2xl border border-neutral-200 p-6 text-center text-xs text-neutral-500">
+              No matching office, professor, or room found. Try searching "IT", "Registrar", "Dr. Alisher", or "Rector".
             </div>
           ` : `
-            <div class="bg-white rounded-2xl border border-neutral-200 p-3 text-xs text-neutral-600">
-              <strong>${esc(fMeta.full)}</strong> contains public campus spaces and administrative offices. Tap any room on the floor plan above to see what's inside, or switch to <strong>2F–6F</strong> to book a study classroom.
+            <div class="space-y-2">
+              ${matches.map(item => `
+                <div class="bg-white rounded-2xl border border-neutral-200 p-3 flex items-center justify-between gap-2.5">
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="px-2 py-0.5 rounded-lg bg-aut-maroonTint text-aut-maroon text-[11px] font-extrabold">Room ${esc(item.room)}</span>
+                      <span class="text-[10px] font-bold text-neutral-500">${floorLabel(item.floor)}</span>
+                      ${catBadge(item.cat)}
+                    </div>
+                    <div class="font-extrabold text-xs text-aut-ink mt-1 leading-snug">${esc(item.name)}</div>
+                    <div class="text-[11px] text-neutral-500">${esc(item.role)}</div>
+                  </div>
+                  <div class="flex flex-col gap-1 shrink-0">
+                    <button type="button" data-show-on-map="${esc(item.floor)}:${esc(item.poiId)}" class="px-2.5 py-1.5 rounded-xl bg-aut-maroon text-white text-[10px] font-bold whitespace-nowrap">📍 Show on Map</button>
+                    ${item.bookable ? `<button type="button" data-map-book="${esc(item.room)}" class="px-2.5 py-1 rounded-xl bg-emerald-600 text-white text-[10px] font-bold">Book</button>` : ''}
+                  </div>
+                </div>
+              `).join('')}
             </div>
           `}
         </div>
       `;
     }
 
+    function renderCampusMap() {
+      const fMeta = CAMPUS_MAP_FLOORS.find(x => x.id === appState.mapFloor) || CAMPUS_MAP_FLOORS[2];
+      const floorRooms = appState.rooms.filter(r => String(r.floor) === String(appState.mapFloor));
+      const svgWidth = appState.mapZoom === 0 ? 0 : Math.round(640 * appState.mapZoom);
+      const hiPoi = appState.mapHighlightId ? (CAMPUS_POI[appState.mapHighlightId] || CAMPUS_DIRECTORY.find(d => d.poiId === appState.mapHighlightId)) : null;
+
+      return `
+        <div class="space-y-3">
+          <div class="flex items-center justify-between">
+            <div>
+              <h1 class="text-base font-extrabold text-aut-ink">Campus Map &amp; Directory</h1>
+              <p class="text-[11px] text-neutral-500">Find rooms, professors &amp; offices at AUT</p>
+            </div>
+            <button type="button" id="mapRefreshBtn" class="px-2.5 py-1.5 rounded-xl bg-white border border-neutral-200 text-[11px] font-bold text-aut-maroon flex items-center gap-1">
+              <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Sync
+            </button>
+          </div>
+
+          <!-- Top 2-Mode Switcher: Floor Map | Directory -->
+          <div class="grid grid-cols-2 gap-1.5 bg-white p-1.5 rounded-2xl border border-neutral-200">
+            <button type="button" data-map-subtab="map" class="py-2 rounded-xl text-xs font-extrabold transition ${appState.mapSubTab === 'map' ? 'bg-aut-maroon text-white shadow-sm' : 'text-neutral-600 hover:bg-neutral-100'}">🗺️ Floor Map</button>
+            <button type="button" data-map-subtab="directory" class="py-2 rounded-xl text-xs font-extrabold transition ${appState.mapSubTab === 'directory' ? 'bg-aut-maroon text-white shadow-sm' : 'text-neutral-600 hover:bg-neutral-100'}">🔎 Directory (Professors &amp; Offices)</button>
+          </div>
+
+          ${appState.mapSubTab === 'directory' ? renderDirectoryView() : `
+            <!-- Date & Time Sync -->
+            <div class="bg-white rounded-2xl border border-neutral-200 p-3 grid grid-cols-2 gap-2 text-xs">
+              <div>
+                <label class="block text-[10px] font-bold uppercase text-neutral-500 mb-1">${t('date')}</label>
+                <input id="mapDateInput" type="date" value="${appState.selectedDate}" class="w-full px-2.5 py-1.5 border border-neutral-300 rounded-xl font-semibold" />
+              </div>
+              <div>
+                <label class="block text-[10px] font-bold uppercase text-neutral-500 mb-1">${t('time_tash')}</label>
+                <input id="mapTimeInput" type="time" value="${appState.selectedTime}" class="w-full px-2.5 py-1.5 border border-neutral-300 rounded-xl font-semibold" />
+              </div>
+            </div>
+
+            <!-- Floor Switcher -->
+            <div class="grid grid-cols-7 gap-1 bg-white p-1.5 rounded-2xl border border-neutral-200">
+              ${CAMPUS_MAP_FLOORS.map(fl => {
+                const active = appState.mapFloor === fl.id;
+                const freeCnt = appState.rooms.filter(r => String(r.floor) === fl.id && (r.status === 'available' || r.status === 'upcoming')).length;
+                return `
+                  <button type="button" data-map-floor="${fl.id}" class="relative py-2 rounded-xl text-xs font-extrabold transition ${active ? 'bg-aut-maroon text-white shadow-sm' : 'text-neutral-600 hover:bg-neutral-100'}">
+                    ${fl.label}
+                    ${freeCnt > 0 ? `<span class="absolute top-1 right-1 w-1.5 h-1.5 rounded-full ${active ? 'bg-emerald-300' : 'bg-emerald-500'}"></span>` : ''}
+                  </button>
+                `;
+              }).join('')}
+            </div>
+
+            ${hiPoi ? `
+              <div class="bg-amber-50 border border-amber-300 rounded-2xl p-3 flex items-start justify-between gap-2 text-xs">
+                <div>
+                  <div class="text-[10px] font-extrabold uppercase text-amber-800">📍 Highlighted on ${esc(fMeta.full)}</div>
+                  <div class="font-extrabold text-amber-950 mt-0.5">${esc(hiPoi.title || hiPoi.name)}</div>
+                  <div class="text-[11px] text-amber-900">${esc(hiPoi.desc || hiPoi.role)}</div>
+                </div>
+                <button type="button" id="clearMapHiBtn" class="px-2 py-1 rounded-lg bg-amber-200/70 text-amber-950 text-[10px] font-bold shrink-0">✕</button>
+              </div>
+            ` : ''}
+
+            <!-- Floor Blueprint Card -->
+            <div class="bg-white rounded-2xl border border-neutral-200 p-3 space-y-2.5 shadow-sm">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <div class="text-xs font-extrabold text-aut-ink">${esc(fMeta.full)}</div>
+                  <div class="text-[10px] text-neutral-500">${esc(fMeta.subtitle)}</div>
+                </div>
+                <div class="flex items-center gap-1 shrink-0">
+                  <button type="button" id="mapZoomFitBtn" class="px-2 py-1 rounded-lg text-[10px] font-bold border ${appState.mapZoom === 0 ? 'bg-aut-maroon text-white border-aut-maroon' : 'bg-neutral-50 text-neutral-700 border-neutral-200'}">Fit</button>
+                  <button type="button" id="mapZoomOutBtn" class="px-2 py-1 rounded-lg text-[11px] font-extrabold bg-neutral-50 text-neutral-700 border border-neutral-200">−</button>
+                  <button type="button" id="mapZoomInBtn" class="px-2 py-1 rounded-lg text-[11px] font-extrabold bg-neutral-50 text-neutral-700 border border-neutral-200">+</button>
+                  <button type="button" id="mapExpandBtn" class="px-2 py-1 rounded-lg text-[10px] font-bold bg-aut-maroonTint text-aut-maroon border border-aut-maroon/20">⛶ Big</button>
+                </div>
+              </div>
+
+              <div class="bg-neutral-50 rounded-xl border border-neutral-200 p-2 overflow-x-auto" style="-webkit-overflow-scrolling:touch;">
+                ${renderFloorSvg(appState.mapFloor, svgWidth)}
+              </div>
+              ${svgWidth > 0 ? `<div class="text-[10px] text-neutral-500 text-center font-medium">↔ Swipe map left/right · Tap any classroom to book or office for info</div>` : ''}
+
+              <!-- Color Legend -->
+              <div class="flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-neutral-600 pt-1">
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-emerald-200 border border-emerald-700 inline-block"></span>Free</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-amber-200 border border-amber-700 inline-block"></span>Ending Soon</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-rose-200 border border-rose-800 inline-block"></span>Class / Busy</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-purple-200 border border-purple-700 inline-block"></span>Club / Restricted</span>
+                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-slate-100 border border-dashed border-slate-400 inline-block"></span>No Schedule</span>
+              </div>
+            </div>
+
+            <!-- Quick Book List for Selected Floor -->
+            ${floorRooms.length > 0 ? `
+              <div class="space-y-2">
+                <div class="text-[11px] font-extrabold uppercase tracking-wide text-neutral-500 px-1">Bookable Rooms on ${esc(fMeta.full)}</div>
+                ${floorRooms.map(r => {
+                  const stBadge = r.status === 'available'
+                    ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">Free${r.free_until ? ` until ${r.free_until}` : ''}</span>`
+                    : r.status === 'upcoming'
+                    ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">Free until ${r.free_until}</span>`
+                    : r.access_mode === 'unavailable'
+                    ? `<span class="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 text-[10px] font-bold">Restricted</span>`
+                    : `<span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-bold">Occupied${r.next_available_start ? ` · Open ${r.next_available_start}` : ''}</span>`;
+                  return `
+                    <div class="bg-white rounded-2xl border border-neutral-200 p-3 flex items-center justify-between gap-2">
+                      <div class="min-w-0 cursor-pointer" data-map-room="${r.room_id}">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                          <span class="font-extrabold text-sm text-aut-ink">${esc(r.name)}</span>
+                          ${stBadge}
+                        </div>
+                        <div class="text-[11px] text-neutral-500 mt-0.5">${esc(r.room_type)} &middot; ${r.available_seats}/${r.capacity} seats free</div>
+                      </div>
+                      <div class="flex items-center gap-1.5 shrink-0">
+                        <button type="button" data-map-room="${r.room_id}" class="px-2.5 py-1.5 rounded-xl bg-neutral-100 text-neutral-700 text-[11px] font-bold">Details</button>
+                        ${r.student_bookable && r.status !== 'unavailable' ? `<button type="button" data-map-book="${r.room_id}" class="px-3 py-1.5 rounded-xl bg-aut-maroon text-white text-[11px] font-bold">Book</button>` : ''}
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            ` : `
+              <div class="bg-white rounded-2xl border border-neutral-200 p-3 text-xs text-neutral-600">
+                <strong>${esc(fMeta.full)}</strong> contains public campus spaces and services. Tap any room above for info, or open <strong>🔎 Directory</strong> to search professors and departments.
+              </div>
+            `}
+          `}
+        </div>
+      `;
+    }
+
     function bindEvents() {
-      // Interactive Campus Map events
+      // Interactive Campus Map & Directory events
+      document.querySelectorAll('[data-map-subtab]').forEach(b => b.addEventListener('click', () => {
+        appState.mapSubTab = b.dataset.mapSubtab;
+        render();
+      }));
+      const dirInput = document.getElementById('dirSearchInput');
+      if (dirInput) {
+        dirInput.addEventListener('input', (e) => {
+          const pos = e.target.selectionStart;
+          appState.dirSearch = e.target.value;
+          render();
+          const re = document.getElementById('dirSearchInput');
+          if (re) { re.focus(); try { re.setSelectionRange(pos, pos); } catch (_) {} }
+        });
+      }
+      const dirClr = document.getElementById('dirSearchClear');
+      if (dirClr) dirClr.addEventListener('click', () => { appState.dirSearch = ''; render(); });
+      document.querySelectorAll('[data-dir-cat]').forEach(b => b.addEventListener('click', () => {
+        appState.dirCat = b.dataset.dirCat;
+        render();
+      }));
+      document.querySelectorAll('[data-show-on-map]').forEach(b => b.addEventListener('click', () => {
+        const [fl, poi] = b.dataset.showOnMap.split(':');
+        appState.mapFloor = fl;
+        appState.mapHighlightId = poi;
+        appState.mapSubTab = 'map';
+        render();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }));
+      const clrHi = document.getElementById('clearMapHiBtn');
+      if (clrHi) clrHi.addEventListener('click', () => { appState.mapHighlightId = null; render(); });
       document.querySelectorAll('[data-map-floor]').forEach(b => b.addEventListener('click', () => {
         appState.mapFloor = b.dataset.mapFloor;
         render();
